@@ -133,6 +133,14 @@ sudo systemctl cat digest-cron.service | grep EnvironmentFile
 test -s /home/jamditis/projects/eventbrite-automation/.env.digest && echo "ok" || echo "FILE EMPTY OR MISSING"
 ```
 
+### `ConfigError: could not read pass entry claude/eventbrite/airtable-pat`
+
+The service user cannot read the Airtable token. The message ends with the reason from `pass`. Check it without printing the token:
+
+```bash
+~/.claude/pass-get claude/eventbrite/airtable-pat >/dev/null && echo "ok"
+```
+
 ### `ModuleNotFoundError: No module named 'digest'`
 
 The `digest/` package is at the repo root, so the import works only when the working directory is the repo root. The systemd unit pins `WorkingDirectory=/home/jamditis/projects/eventbrite-automation`. If that line was hand-edited away (or the repo was moved without re-running install), Python can't find the package. Reinstall via `bash deploy/install-digest.sh`.
@@ -221,7 +229,7 @@ If a digest goes out wrong (hallucinated profiles, wrong recipients, broken form
 | Credential | Where stored | How to rotate |
 | --- | --- | --- |
 | Eventbrite token | `pass show claude/api/eventbrite/eventbrite-token` | Generate new token in EB account, update pass, redeploy `.env.digest`, restart timer |
-| Airtable PAT | Airtable account settings → tokens | Generate new PAT scoped to `EventDigests` base, update `.env.digest`, restart timer |
+| Airtable PAT | `claude/eventbrite/airtable-pat` in pass, read at run time | Generate new PAT with access to the `EventDigests` base and update the pass entry. No file edit or restart is needed |
 | Dashboard API key | `pass show claude/tokens/dashboard-api` | Rotate via dashboard admin, update pass + `.env.digest`, restart timer |
 | SMTP app password | `pass show gmail-app-password` | Generate new app password in Google account, update pass + `.env.digest`, restart timer |
 

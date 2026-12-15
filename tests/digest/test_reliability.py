@@ -127,7 +127,7 @@ def _alert_env(monkeypatch):
     monkeypatch.setenv("SMTP_FROM_EMAIL", "from@test")
     monkeypatch.setenv("BCC_ALWAYS", "staff1@test,staff2@test")
     monkeypatch.delenv("ALERT_RECIPIENTS", raising=False)
-    for var in ("EVENTBRITE_PRIVATE_TOKEN", "AIRTABLE_PAT", "AIRTABLE_BASE_ID", "DASHBOARD_API_KEY"):
+    for var in ("EVENTBRITE_PRIVATE_TOKEN", "AIRTABLE_BASE_ID", "DASHBOARD_API_KEY"):
         monkeypatch.delenv(var, raising=False)
 
 

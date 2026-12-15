@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -92,9 +93,13 @@ class Config:
     telegram_chat_id: str
 
 
+# The shared Airtable token is replaced from time to time. The digest reads it at
+# run time, so there is no second copy that a replacement can miss.
+PASS_GET = str(Path.home() / ".claude" / "pass-get")
+AIRTABLE_PAT_ENTRY = "claude/eventbrite/airtable-pat"
+
 REQUIRED = (
     "EVENTBRITE_PRIVATE_TOKEN",
-    "AIRTABLE_PAT",
     "AIRTABLE_BASE_ID",
     "SMTP_PASSWORD",
     # SMTP_USER is the auth identity; SMTP_FROM_EMAIL is the From header and
@@ -104,6 +109,25 @@ REQUIRED = (
     "SMTP_USER",
     "SMTP_FROM_EMAIL",
 )
+
+
+def _read_airtable_pat() -> str:
+    try:
+        result = subprocess.run(
+            [PASS_GET, AIRTABLE_PAT_ENTRY],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ConfigError(
+            f"could not read pass entry {AIRTABLE_PAT_ENTRY}: {type(e).__name__}"
+        ) from e
+    lines = result.stdout.splitlines()
+    if result.returncode != 0 or not lines or not lines[0].strip():
+        raise ConfigError(
+            f"could not read pass entry {AIRTABLE_PAT_ENTRY}: "
+            f"pass-get exit {result.returncode}, {result.stderr.strip()[-200:] or 'no value'}"
+        )
+    return lines[0].strip()
 
 
 def load_config() -> Config:
@@ -148,7 +172,7 @@ def load_config() -> Config:
 
     return Config(
         eventbrite_token=os.environ["EVENTBRITE_PRIVATE_TOKEN"],
-        airtable_pat=os.environ["AIRTABLE_PAT"],
+        airtable_pat=_read_airtable_pat(),
         airtable_base_id=os.environ["AIRTABLE_BASE_ID"],
         airtable_table_name=os.environ.get("AIRTABLE_TABLE_NAME", "Events"),
         dashboard_api_base=api_base,
