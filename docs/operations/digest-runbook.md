@@ -108,6 +108,12 @@ sudo systemctl restart digest-cron.timer
 journalctl -u digest-cron.service -f   # confirm next tick
 ```
 
+`JAWN_OPS_DASHBOARD_URL` names the dashboard origin, for example
+`http://houseofjawn.blowfish-coho.ts.net:8081` (no `/api`). It is required when
+`DASHBOARD_API_KEY` is set. When it is missing or is not a bare origin, each
+tick logs `CRM enrichment disabled: JAWN_OPS_DASHBOARD_URL ...` and sends
+form-only briefings until it is set. There is no built-in address.
+
 `DASHBOARD_API_KEY` is optional so non-production installs can run without the
 CRM. A blank value logs one warning when the cron creates its CRM client, skips
 all CRM HTTP requests, and still includes each attendee's registration form Q&A
@@ -133,11 +139,11 @@ The `digest/` package is at the repo root, so the import works only when the wor
 
 ### `CRM transport error for ... ConnectionError: ...`
 
-Dashboard at `pi.amditis.tech` is down or unreachable. The cron continues — affected attendee gets a form-only blurb instead of CRM-enriched. Check:
+The dashboard at `JAWN_OPS_DASHBOARD_URL` is down or unreachable. The cron continues — affected attendee gets a form-only blurb instead of CRM-enriched. Check:
 
 ```bash
-curl -I http://localhost:8081/api/contacts/  # 401 expected (auth required)
-sudo systemctl status houseofjawn-dashboard
+origin=$(sed -n 's/^JAWN_OPS_DASHBOARD_URL=//p' .env.digest)
+curl -I "$origin/api/contacts/"  # 401 expected (auth required)
 ```
 
 ### `EB API 401 Unauthorized`

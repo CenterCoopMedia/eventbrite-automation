@@ -21,6 +21,7 @@ def env(monkeypatch):
                 "CODEX_",
                 "TELEGRAM_",
                 "LOGO_URL",
+                "JAWN_OPS_",
             )
         ):
             monkeypatch.delenv(key, raising=False)
