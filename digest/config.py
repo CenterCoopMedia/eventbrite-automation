@@ -10,6 +10,7 @@ the repo root and silently fail without it.
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,9 @@ from dotenv import load_dotenv
 
 # config.py lives in digest/; the digest env file sits at the repo root.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.digest")
+
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigError(RuntimeError):
@@ -125,7 +129,17 @@ def load_config() -> Config:
     if not dashboard_api_key.strip():
         dashboard_api_key = ""
     # The origin is needed only when CRM lookups run; a blank key disables them.
-    api_base = dashboard_api_base() if dashboard_api_key else ""
+    # A missing or invalid origin is an error that names the setting, but it
+    # disables only CRM enrichment: briefings still go out form-only, the same
+    # policy crm_lookup applies to an unreachable dashboard. There is no
+    # built-in address to fall back to.
+    api_base = ""
+    if dashboard_api_key:
+        try:
+            api_base = dashboard_api_base()
+        except ConfigError as e:
+            logger.error("CRM enrichment disabled: %s", e)
+            dashboard_api_key = ""
 
     return Config(
         eventbrite_token=os.environ["EVENTBRITE_PRIVATE_TOKEN"],

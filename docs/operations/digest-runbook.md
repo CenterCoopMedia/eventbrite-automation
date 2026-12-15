@@ -110,8 +110,9 @@ journalctl -u digest-cron.service -f   # confirm next tick
 
 `JAWN_OPS_DASHBOARD_URL` names the dashboard origin, for example
 `http://houseofjawn.blowfish-coho.ts.net:8081` (no `/api`). It is required when
-`DASHBOARD_API_KEY` is set, and the tick fails with a `ConfigError` naming it
-when it is missing. There is no built-in address.
+`DASHBOARD_API_KEY` is set. When it is missing or is not a bare origin, each
+tick logs `CRM enrichment disabled: JAWN_OPS_DASHBOARD_URL ...` and sends
+form-only briefings until it is set. There is no built-in address.
 
 `DASHBOARD_API_KEY` is optional so non-production installs can run without the
 CRM. A blank value logs one warning when the cron creates its CRM client, skips
