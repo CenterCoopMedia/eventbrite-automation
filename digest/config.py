@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -22,6 +23,40 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env.digest")
 
 class ConfigError(RuntimeError):
     pass
+
+
+# The fleet API origin (scheme://host:port, no /api). One setting names the
+# dashboard host on every node; there is no built-in address.
+DASHBOARD_URL_SETTING = "JAWN_OPS_DASHBOARD_URL"
+
+
+def dashboard_api_base() -> str:
+    """Return ``<origin>/api`` from JAWN_OPS_DASHBOARD_URL.
+
+    Raises ConfigError naming the setting when it is unset or is not a bare
+    http(s) origin.
+    """
+    raw = os.environ.get(DASHBOARD_URL_SETTING, "").strip()
+    if not raw:
+        raise ConfigError(
+            f"{DASHBOARD_URL_SETTING} is required for CRM lookups "
+            "(the dashboard origin, for example http://host:8081)"
+        )
+    parts = urlsplit(raw)
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or parts.username
+        or parts.password
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+    ):
+        raise ConfigError(
+            f"{DASHBOARD_URL_SETTING} must be an http(s) origin with no path, "
+            f"for example http://host:8081; got {raw!r}"
+        )
+    return f"{parts.scheme}://{parts.netloc}/api"
 
 
 @dataclass(frozen=True)
@@ -89,15 +124,15 @@ def load_config() -> Config:
     dashboard_api_key = os.environ.get("DASHBOARD_API_KEY", "")
     if not dashboard_api_key.strip():
         dashboard_api_key = ""
+    # The origin is needed only when CRM lookups run; a blank key disables them.
+    api_base = dashboard_api_base() if dashboard_api_key else ""
 
     return Config(
         eventbrite_token=os.environ["EVENTBRITE_PRIVATE_TOKEN"],
         airtable_pat=os.environ["AIRTABLE_PAT"],
         airtable_base_id=os.environ["AIRTABLE_BASE_ID"],
         airtable_table_name=os.environ.get("AIRTABLE_TABLE_NAME", "Events"),
-        dashboard_api_base=os.environ.get(
-            "DASHBOARD_API_BASE", "http://localhost:8081/api"
-        ),
+        dashboard_api_base=api_base,
         dashboard_api_key=dashboard_api_key,
         smtp_host=os.environ.get("SMTP_HOST", "smtp.gmail.com"),
         smtp_port=smtp_port,

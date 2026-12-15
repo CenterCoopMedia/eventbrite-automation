@@ -10,6 +10,7 @@ _REQUIRED_ENV = {
     "AIRTABLE_PAT": "pat123",
     "AIRTABLE_BASE_ID": "appABC",
     "DASHBOARD_API_KEY": "dash123",
+    "JAWN_OPS_DASHBOARD_URL": "http://dash.test:8081",
     "SMTP_PASSWORD": "smtp123",
     "SMTP_USER": "sender@ccm.example",
     "SMTP_FROM_EMAIL": "digest@ccm.example",
@@ -41,6 +42,48 @@ def test_load_config_allows_missing_dashboard_key(env, dashboard_key):
     else:
         env.setenv("DASHBOARD_API_KEY", dashboard_key)
     assert load_config().dashboard_api_key == ""
+
+
+def test_load_config_builds_api_base_from_the_one_setting(env):
+    _set_required(env)
+    assert load_config().dashboard_api_base == "http://dash.test:8081/api"
+    env.setenv("JAWN_OPS_DASHBOARD_URL", " http://dash.test:8081/ ")
+    assert load_config().dashboard_api_base == "http://dash.test:8081/api"
+
+
+def test_load_config_requires_dashboard_url_when_crm_is_enabled(env):
+    _set_required(env)
+    env.delenv("JAWN_OPS_DASHBOARD_URL")
+    with pytest.raises(ConfigError, match="JAWN_OPS_DASHBOARD_URL is required"):
+        load_config()
+
+
+def test_load_config_ignores_old_dashboard_api_base_name(env):
+    _set_required(env)
+    env.delenv("JAWN_OPS_DASHBOARD_URL")
+    env.setenv("DASHBOARD_API_BASE", "http://old.test:8081/api")
+    with pytest.raises(ConfigError, match="JAWN_OPS_DASHBOARD_URL"):
+        load_config()
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["dash.test:8081", "ftp://dash.test", "http://dash.test:8081/api", "http://u:p@dash.test", "http://dash.test?x=1"],
+)
+def test_load_config_rejects_a_dashboard_url_that_is_not_an_origin(env, value):
+    _set_required(env)
+    env.setenv("JAWN_OPS_DASHBOARD_URL", value)
+    with pytest.raises(ConfigError, match="JAWN_OPS_DASHBOARD_URL must be"):
+        load_config()
+
+
+def test_load_config_without_crm_key_does_not_need_dashboard_url(env):
+    _set_required(env)
+    env.delenv("DASHBOARD_API_KEY")
+    env.delenv("JAWN_OPS_DASHBOARD_URL")
+    cfg = load_config()
+    assert cfg.dashboard_api_key == ""
+    assert cfg.dashboard_api_base == ""
 
 
 def test_load_config_raises_on_missing_required(env):
