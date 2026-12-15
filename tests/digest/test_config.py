@@ -75,7 +75,15 @@ def test_dashboard_api_base_raises_naming_the_setting(env):
 
 @pytest.mark.parametrize(
     "value",
-    ["dash.test:8081", "ftp://dash.test", "http://dash.test:8081/api", "http://u:p@dash.test", "http://dash.test?x=1"],
+    [
+        "dash.test:8081",
+        "ftp://dash.test",
+        "http://dash.test:8081/api",
+        "http://u:p@dash.test",
+        "http://dash.test?x=1",
+        "http://[::1:8081",
+        "http://",
+    ],
 )
 def test_a_dashboard_url_that_is_not_an_origin_disables_crm(env, caplog, value):
     _set_required(env)

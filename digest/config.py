@@ -46,10 +46,15 @@ def dashboard_api_base() -> str:
             f"{DASHBOARD_URL_SETTING} is required for CRM lookups "
             "(the dashboard origin, for example http://host:8081)"
         )
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+        hostname = parts.hostname
+    except ValueError:
+        # urlsplit rejects, for example, unbalanced IPv6 brackets.
+        hostname = None
     if (
-        parts.scheme not in ("http", "https")
-        or not parts.hostname
+        hostname is None
+        or parts.scheme not in ("http", "https")
         or parts.username
         or parts.password
         or parts.path not in ("", "/")
