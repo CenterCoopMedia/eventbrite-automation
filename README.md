@@ -78,7 +78,6 @@ gunicorn webhook_server:app -b 127.0.0.1:5000
 
 ```
 ├── webhook_server.py      # Flask app with async processing
-├── main.py                # CLI for batch processing
 ├── airtable_client.py     # Airtable API wrapper + record models
 ├── eventbrite_client.py   # Eventbrite API + image upload + markdown→HTML
 ├── poll_rows.py           # Timer job that reads new event rows
@@ -183,11 +182,6 @@ curl -X POST http://localhost:5000/webhook/airtable \
 curl -X POST http://localhost:5000/webhook/airtable \
   -H "Content-Type: application/json" \
   -d '{"record_id": "recXXX", "sync": true}'
-
-# Process all unprocessed records
-curl -X POST http://localhost:5000/webhook/airtable \
-  -H "Content-Type: application/json" \
-  -d '{"action": "process_all"}'
 ```
 
 ### GET /webhook/status/{record_id}
@@ -280,24 +274,6 @@ cd eventbrite-automation
 nano .env  # Add your API keys
 sudo systemctl enable eventbrite-automation
 sudo systemctl start eventbrite-automation
-```
-
-## CLI usage
-
-For batch processing or debugging:
-
-```bash
-# Process all unprocessed records
-python main.py
-
-# Process specific record
-python main.py --record-id recXXX
-
-# Dry run (no changes)
-python main.py --dry-run
-
-# Test API connections
-python main.py --test
 ```
 
 ## Troubleshooting

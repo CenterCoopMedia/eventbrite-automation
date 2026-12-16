@@ -88,9 +88,6 @@ AIRTABLE_FIELDS = {
     "automation_log": "Logs",  # Long text field for error messages and status updates
 }
 
-# Status field values that indicate a record needs processing
-UNPROCESSED_STATUSES = ["", "Todo", "In progress", "Needs review"]
-
 # Status value to set after Eventbrite draft is created
 PROCESSED_STATUS = "Eventbrite draft created"
 
@@ -99,9 +96,8 @@ PROCESSED_STATUS = "Eventbrite draft created"
 REGENERATE_STATUS = "Regenerate image"
 
 # Status value set when processing fails, so failures are visible in the
-# Airtable Status column (not just the Logs field). "Needs review" is already
-# an unprocessed status, so a failed record is picked up again by the next
-# process_all run once the underlying issue is fixed.
+# Airtable Status column (not just the Logs field). The timer does not read it:
+# staff set "Todo" to try again.
 ERROR_STATUS = os.getenv("ERROR_STATUS", "Needs review")
 
 # Outbound HTTP timeouts (connect, read) in seconds. Every Eventbrite/Airtable

@@ -17,7 +17,6 @@ from config import (
     AIRTABLE_PAT,
     AIRTABLE_TABLE_ID,
     PROCESSED_STATUS,
-    UNPROCESSED_STATUSES,
 )
 
 logger = logging.getLogger("eventbrite.airtable")
@@ -104,51 +103,6 @@ class AirtableClient:
         # pyairtable retries 429 rate limits internally.
         self.api = Api(AIRTABLE_PAT, timeout=(10, 60))
         self.table = self.api.table(AIRTABLE_BASE_ID, AIRTABLE_TABLE_ID)
-
-    def get_all_records(self) -> list[dict]:
-        """Fetch all records without any filtering (for debugging)."""
-        return self.table.all()
-
-    def get_table_fields(self) -> list[str]:
-        """
-        Get all field names from the first record in the table.
-
-        Useful for debugging field name mismatches.
-        """
-        records = self.table.all(max_records=1)
-        if records:
-            return list(records[0]["fields"].keys())
-        return []
-
-    def get_unprocessed_records(self) -> list[EventRecord]:
-        """
-        Fetch all records that haven't been processed yet.
-
-        Returns records where Status field is blank, Todo, In progress, or Needs review.
-        """
-        status_field = AIRTABLE_FIELDS.get("status")
-
-        try:
-            if status_field:
-                # Build OR formula for all unprocessed statuses
-                # Handle blank/empty as a special case
-                conditions = []
-                for status in UNPROCESSED_STATUSES:
-                    if status == "":
-                        conditions.append(f"{{{status_field}}} = BLANK()")
-                        conditions.append(f"{{{status_field}}} = ''")
-                    else:
-                        conditions.append(f"{{{status_field}}} = '{status}'")
-
-                formula = f"OR({', '.join(conditions)})"
-                records = self.table.all(formula=formula)
-            else:
-                records = self.table.all()
-        except Exception as e:
-            logger.warning("Could not filter by Status field (%s); fetching all records", e)
-            records = self.table.all()
-
-        return [self._parse_record(r) for r in records]
 
     def get_record_ids_by_status(self, statuses: tuple[str, ...]) -> list[str]:
         """IDs of the rows with one of these statuses. Raises when Airtable fails."""
@@ -352,38 +306,3 @@ class AirtableClient:
             eventbrite_event_id=fields.get(AIRTABLE_FIELDS.get("eventbrite_event_id", ""), None),
             eventbrite_url=fields.get(AIRTABLE_FIELDS.get("eventbrite_url", ""), None),
         )
-
-
-def test_connection():
-    """Test the Airtable connection."""
-    print("Testing Airtable connection...")
-    client = AirtableClient()
-
-    # First, show available fields
-    print("\nChecking table fields...")
-    fields = client.get_table_fields()
-    if fields:
-        print("Available fields in table:")
-        for f in fields:
-            print(f"  - {f}")
-    else:
-        print("No records found in table (or table is empty)")
-
-    # Try to fetch records
-    print("\nFetching unprocessed records...")
-    records = client.get_unprocessed_records()
-    print(f"Found {len(records)} unprocessed records")
-
-    for record in records[:3]:  # Show first 3
-        print(f"\n  Title: {record.title}")
-        print(f"  Type: {record.event_type}")
-        print(f"  Pricing: {record.pricing}")
-        print(f"  Start: {record.start_datetime}")
-        print(f"  Virtual: {record.is_virtual}")
-        print(f"  Free: {record.is_free}")
-
-    return len(records) >= 0  # Success if no exception
-
-
-if __name__ == "__main__":
-    test_connection()

@@ -68,17 +68,8 @@ A once-daily cron that sends each opted-in event's speakers a registration brief
 # Activate virtual environment
 source venv/bin/activate
 
-# Process all unprocessed records
-python main.py
-
-# Process a specific record
-python main.py --record-id recXXX
-
-# Preview what would be processed (no changes)
-python main.py --dry-run
-
-# Test API connections
-python main.py --test
+# Show the record IDs that the timer would send (no changes)
+python poll_rows.py --dry-run
 
 # Run webhook server locally
 python webhook_server.py --port 5000
@@ -110,7 +101,6 @@ Airtable scripts have a ~30 second timeout. The webhook responds immediately wit
 
 | File | Purpose |
 |------|---------|
-| `main.py` | CLI entry point - orchestrates the full pipeline |
 | `webhook_server.py` | Flask/gunicorn server for Airtable webhook triggers |
 | `config.py` | Configuration constants, field mappings, organizer ID |
 | `airtable_client.py` | Fetches records, filters by status, marks as processed |
@@ -144,11 +134,6 @@ curl -X POST https://eventbrite.amditis.tech/webhook/airtable \
 
 # Check processing status
 curl https://eventbrite.amditis.tech/webhook/status/recXXX
-
-# Process all unprocessed records (always sync)
-curl -X POST https://eventbrite.amditis.tech/webhook/airtable \
-  -H "Content-Type: application/json" \
-  -d '{"action": "process_all"}'
 ```
 
 ## Airtable automation setup
@@ -216,7 +201,6 @@ Triggers processing for a record. Returns immediately by default.
 
 **Options:**
 - `"sync": true` - Wait for completion (for testing)
-- `"action": "process_all"` - Process all unprocessed records (always sync)
 
 ### GET /webhook/status/{record_id}
 
@@ -307,9 +291,9 @@ All credentials in `.env` file (not committed):
 ## Status field values
 
 - **Blank:** the form leaves Status blank. The timer sends a blank row to the service when it is complete and needs a draft (see `docs/operations/webhook-runbook.md`).
-- **Unprocessed:** blank, "Todo", "In progress", "Needs review"
+- **Waiting:** "Todo" is read by the timer.
 - **After processing:** "Eventbrite draft created"
-- **On failure:** "Needs review" (`ERROR_STATUS` in config.py) — the pipeline sets this and writes the reason to the `Logs` field, so failures are visible in the Status column. Because "Needs review" is still an unprocessed status, fixing the issue and re-triggering (or `process_all`) retries the record.
+- **On failure:** "Needs review" (`ERROR_STATUS` in config.py) — the pipeline sets this and writes the reason to the `Logs` field, so failures are visible in the Status column. The timer does not read it. Fix the cause and set "Todo" to try again.
 - **Regenerate image:** the service makes no pictures. It sets "Needs review" and writes "Ask Pattern in Slack for a custom banner" to `Logs`.
 
 ## Common issues

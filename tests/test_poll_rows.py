@@ -115,8 +115,7 @@ def test_short_failure_gives_no_notice(run):
 
 
 def test_status_query_reads_ids_only_and_never_falls_back_to_all_rows():
-    """get_unprocessed_records reads the whole table when the filter fails. The
-    timer must not: it would send every row."""
+    """A failed filter must stop the run: all rows would go to the service."""
     calls = []
 
     class Table:

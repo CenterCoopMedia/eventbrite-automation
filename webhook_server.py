@@ -351,11 +351,6 @@ def airtable_webhook():
         "record_id": "recXXXXXX"
     }
 
-    Or for processing all unprocessed records:
-    {
-        "action": "process_all"
-    }
-
     Use sync=true to wait for completion (for manual testing):
     {
         "record_id": "recXXXXXX",
@@ -377,24 +372,7 @@ def airtable_webhook():
         # Check if caller wants synchronous processing (for testing)
         sync_mode = data.get("sync", False)
 
-        # Handle different actions
-        if data.get("action") == "process_all":
-            # Process all unprocessed records (always sync for this action)
-            airtable = AirtableClient()
-            records = airtable.get_unprocessed_records()
-
-            results = []
-            for record in records:
-                result = process_record(record.record_id)
-                results.append(result)
-
-            return jsonify({
-                "success": True,
-                "processed": len(results),
-                "results": results,
-            })
-
-        elif "record_id" in data:
+        if "record_id" in data:
             record_id = data["record_id"]
 
             if not _valid_record_id(record_id):
@@ -431,7 +409,7 @@ def airtable_webhook():
 
         else:
             return jsonify({
-                "error": "Invalid request. Provide 'record_id' or 'action': 'process_all'"
+                "error": "Invalid request. Provide 'record_id'"
             }), 400
 
     except Exception:

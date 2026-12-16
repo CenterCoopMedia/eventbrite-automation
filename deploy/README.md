@@ -185,13 +185,6 @@ journalctl -u eventbrite-automation -f
 curl http://localhost:5000/
 ```
 
-**Process all unprocessed records:**
-```bash
-curl -X POST http://localhost:5000/webhook/airtable \
-  -H "Content-Type: application/json" \
-  -d '{"action": "process_all"}'
-```
-
 **Process specific record:**
 ```bash
 curl -X POST http://localhost:5000/webhook/airtable \

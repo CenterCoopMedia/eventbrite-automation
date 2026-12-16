@@ -41,6 +41,9 @@ A row can also arrive from the Airtable
 automation: the service claims each record once and skips a record that is done,
 so both can run together.
 
+The timer is the only job that looks for rows. The service handles one record ID at
+a time.
+
 - See what a run would send: `venv/bin/python poll_rows.py --dry-run`
 - Start: `sudo systemctl enable --now event-rows.timer`. Do the dry run first.
 - Stop: `sudo systemctl disable --now event-rows.timer`
@@ -71,9 +74,8 @@ how staff usually notice them:
 4. **Server logs** — full stack traces in
    `/var/log/eventbrite-automation/webhook-error.log`.
 
-A record whose Status is "Needs review" is still in the unprocessed set, so
-fixing the underlying issue and re-triggering (set Status back to "Todo" or
-run `process_all`) retries it.
+A record with "Needs review" waits for staff. Fix the cause and set Status back to
+"Todo" to try again.
 
 ## Reliability behavior worth knowing
 
@@ -164,7 +166,7 @@ Do step 2 before step 3, or every automation request will be rejected.
 | Endpoint | Purpose |
 |----------|---------|
 | `GET /` | Health check; includes count of in-flight background jobs |
-| `POST /webhook/airtable` | Process a record (`{"record_id": ...}`, optional `"sync": true`) or all (`{"action": "process_all"}`) |
+| `POST /webhook/airtable` | Process a record (`{"record_id": ...}`, optional `"sync": true`) |
 | `GET /webhook/status/<record_id>` | Background status: `processing` / `completed` / `failed`; 404 + `unknown` if not tracked (e.g. after a restart) |
 | `POST /webhook/test` | Echo test |
 
