@@ -20,7 +20,7 @@ import requests
 
 from airtable_client import AirtableClient
 from config import REGENERATE_STATUS, WEBHOOK_SECRET
-from telegram_notice import send_notice
+from telegram_notice import send_notice, send_waiting_notices
 
 logger = logging.getLogger("eventbrite.poll")
 
@@ -86,6 +86,8 @@ def main() -> int:
     error = None
     try:
         send_rows(args.dry_run)
+        if not args.dry_run:
+            send_waiting_notices()
     except Exception as e:
         logger.exception("Run failed")
         error = e

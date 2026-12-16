@@ -38,6 +38,8 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(poll_rows, "AirtableClient", FakeAirtable)
     monkeypatch.setattr(poll_rows.requests, "post", post)
     monkeypatch.setattr(poll_rows, "send_notice", notify)
+    monkeypatch.setattr(telegram_notice, "WAITING_DIR", tmp_path / "notices")
+    monkeypatch.setattr(telegram_notice, "send_notice", notify)
     monkeypatch.setattr(poll_rows, "FAILURES_FILE", tmp_path / "state" / "failures")
     monkeypatch.setattr(poll_rows, "WEBHOOK_SECRET", "test-secret")
     monkeypatch.delenv("EVENT_ROWS_SKIP", raising=False)
@@ -173,3 +175,15 @@ def test_notice_text_is_escaped(monkeypatch):
                         lambda argv, **kwargs: calls.append(argv) or SimpleNamespace(returncode=0))
     assert telegram_notice.send_notice("<b>Title</b> & more") is True
     assert calls[0][-1] == "&lt;b&gt;Title&lt;/b&gt; &amp; more"
+
+
+def test_a_draft_notice_that_was_not_sent_goes_out_on_a_later_run(run):
+    run.telegram_ok = False
+    telegram_notice.send_or_keep_notice("New draft")
+    run.start("--dry-run")
+    run.start()
+    assert run.notices == ["New draft"] * 2
+    run.telegram_ok = True
+    run.start()
+    run.start()
+    assert run.notices == ["New draft"] * 3

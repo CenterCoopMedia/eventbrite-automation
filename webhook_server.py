@@ -34,7 +34,7 @@ from config import (
     validate_config,
 )
 from eventbrite_client import EventbriteClient
-from telegram_notice import send_notice
+from telegram_notice import send_or_keep_notice
 
 
 def _setup_logging():
@@ -171,7 +171,7 @@ def _report_failed_draft(airtable, record_id: str, event, error: Exception):
         _failures_told.add(record_id)
         result = "The Airtable row could not be updated."
     if not told:
-        send_notice(f"Eventbrite draft not made: {event.title if event else record_id}\n{result}")
+        send_or_keep_notice(f"Eventbrite draft not made: {event.title if event else record_id}\n{result}")
 
 
 def process_record(record_id: str) -> dict:
@@ -260,7 +260,7 @@ def _process_record_locked(record_id: str) -> dict:
         # update, then the full status+URL update.
         id_stored = airtable.update_event_id(record_id, eb_event.event_id)
         marked = airtable.mark_as_processed(event.record_id, eb_event.url, eb_event.event_id)
-        send_notice(
+        send_or_keep_notice(
             f"New Eventbrite draft (unpublished): {event.title}\n{eb_event.url}"
             + ("" if marked else "\nThe Airtable row was not updated. Do not make a second listing.")
         )

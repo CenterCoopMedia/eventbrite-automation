@@ -57,7 +57,8 @@ a time.
   "Ask Pattern in Slack for a custom banner". When the banner is done, set the row
   back to "Eventbrite draft created".
 - Each new draft sends one Telegram notice with its title and link. Each failed
-  draft sends one notice.
+  draft sends one notice. A notice that Telegram did not take is kept in
+  `~/.local/state/eventbrite-notices` and tried again on each timer run.
 
 ## How failures surface
 

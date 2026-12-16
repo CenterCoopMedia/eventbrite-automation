@@ -110,7 +110,7 @@ def pipeline(monkeypatch):
             upload_image=fake_upload, create_draft_event=fake_create))
 
     install.created, install.notices = [], []
-    monkeypatch.setattr(webhook_server, "send_notice", install.notices.append)
+    monkeypatch.setattr(webhook_server, "send_or_keep_notice", install.notices.append)
     return install
 
 
