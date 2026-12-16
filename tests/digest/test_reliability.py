@@ -122,16 +122,14 @@ def _alert_env(monkeypatch):
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
     monkeypatch.setenv("SMTP_PORT", "465")
     monkeypatch.setenv("SMTP_USER", "u")
-    monkeypatch.setenv("SMTP_PASSWORD", "pw")
     monkeypatch.setenv("SMTP_FROM_NAME", "CCM")
     monkeypatch.setenv("SMTP_FROM_EMAIL", "from@test")
     monkeypatch.setenv("BCC_ALWAYS", "staff1@test,staff2@test")
     monkeypatch.delenv("ALERT_RECIPIENTS", raising=False)
-    for var in ("EVENTBRITE_PRIVATE_TOKEN", "AIRTABLE_BASE_ID", "DASHBOARD_API_KEY"):
-        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("AIRTABLE_BASE_ID", raising=False)
 
 
-def test_failure_alert_sends_to_standing_recipients(monkeypatch):
+def test_failure_alert_sends_to_standing_recipients(monkeypatch, telegram_notices):
     sent = {}
 
     class _CapturingSMTP:
@@ -152,14 +150,19 @@ def test_failure_alert_sends_to_standing_recipients(monkeypatch):
 
     _alert_env(monkeypatch)
     monkeypatch.setattr(alert_failure.smtplib, "SMTP_SSL", _CapturingSMTP)
-    monkeypatch.setattr(alert_failure, "_recent_journal", lambda **kw: "journal tail")
+    monkeypatch.setattr(alert_failure, "_recent_journal", lambda **kw: "journal <tail>")
 
     assert alert_failure.send_failure_alert() == 0
     msg = sent["msg"]
+    assert sent["login"] == ("u", "smtp123")
     assert "staff1@test" in msg["To"] and "staff2@test" in msg["To"]
     assert "digest-cron failed" in msg["Subject"]
-    assert "journal tail" in msg.get_content()
+    assert "journal <tail>" in msg.get_body(("plain",)).get_content()
+    html_part = msg.get_body(("html",)).get_content()
+    assert "journal &lt;tail&gt;" in html_part
+    assert "max-width:600px" in html_part
     assert sent["conn"][2] is not None, "alert SMTP must also be bounded"
+    assert telegram_notices() == ""
 
 
 def test_failure_alert_honors_recipient_override(monkeypatch):
@@ -190,10 +193,56 @@ def test_failure_alert_honors_recipient_override(monkeypatch):
     assert sent["msg"]["To"] == "oncall@test"
 
 
-def test_failure_alert_fails_cleanly_without_smtp_creds(monkeypatch):
+class _RefusingSMTP:
+    def __init__(self, *a, **kw):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def login(self, user, pw):
+        raise alert_failure.smtplib.SMTPAuthenticationError(535, f"refused {user} {pw}".encode())
+
+
+@pytest.mark.parametrize("cause, error", [
+    ("login", "SMTPAuthenticationError"),
+    ("pass", "ConfigError"),
+    ("user", "RuntimeError"),
+    ("recipients", "RuntimeError"),
+])
+def test_failure_alert_uses_telegram_when_email_cannot_be_sent(
+    monkeypatch, telegram_notices, pass_get, cause, error
+):
+    """The notice names the error type only: no address, server text or secret.
+    The old Telegram values in the environment do not reach jawn-ops."""
     _alert_env(monkeypatch)
-    monkeypatch.delenv("SMTP_USER", raising=False)
-    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    monkeypatch.setattr(alert_failure.smtplib, "SMTP_SSL", _RefusingSMTP)
+    monkeypatch.setattr(alert_failure, "_recent_journal", lambda **kw: "journal tail")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "stale")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "stale")
+    if cause == "pass":
+        pass_get("exit 2")
+    elif cause == "user":
+        monkeypatch.delenv("SMTP_USER")
+    elif cause == "recipients":
+        monkeypatch.setenv("BCC_ALWAYS", "")
+
+    assert alert_failure.send_failure_alert() == 1
+    notice = telegram_notices()
+    assert notice.startswith("telegram\nnotify\n--topic\nalerts\n--message\ndigest-cron failed")
+    assert f"({error})" in notice
+    assert "telegram variables: []" in notice
+    for private in ("smtp123", "refused", "@test", "journal tail", "gmail-app-password"):
+        assert private not in notice
+
+
+def test_failure_alert_ends_when_telegram_also_fails(monkeypatch):
+    _alert_env(monkeypatch)
+    monkeypatch.delenv("SMTP_USER")
+    monkeypatch.setattr(alert_failure, "JAWN_OPS", "/nonexistent/jawn-ops")
     assert alert_failure.send_failure_alert() == 1
 
 

@@ -57,7 +57,7 @@ class CrmLookup:
         self._enabled = bool(api_key.strip())
         if not self._enabled:
             logger.warning(
-                "CRM enrichment disabled: DASHBOARD_API_KEY is blank; "
+                "CRM enrichment disabled: no dashboard address or key; "
                 "attendee briefings will use form answers without CRM context"
             )
 

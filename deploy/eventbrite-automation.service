@@ -12,7 +12,10 @@ Type=simple
 User=jamditis
 Group=jamditis
 WorkingDirectory=/home/jamditis/eventbrite-automation
-Environment="PATH=/home/jamditis/eventbrite-automation/venv/bin"
+Environment="PYTHONUNBUFFERED=1"
+# config.py reads the credentials with pass, which is in /usr/bin. With only the
+# venv in PATH the service starts without any credential.
+Environment="PATH=/home/jamditis/eventbrite-automation/venv/bin:/usr/local/bin:/usr/bin:/bin"
 # One worker + threads (not multiple workers): background processing status
 # and the in-flight duplicate guard live in process memory, so every request
 # must land in the same process. gthread also heartbeats from the main

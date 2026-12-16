@@ -1,7 +1,8 @@
 # Fired by digest-cron.service's OnFailure= whenever a tick exits non-zero
 # (run-level crash OR any per-event failure). Emails the standing staff list
 # so cron failures surface in inboxes instead of a silent systemd failed
-# state. See digest/alert_failure.py.
+# state. If the email cannot be sent, a Telegram notice goes out instead. See
+# digest/alert_failure.py.
 [Unit]
 Description=Email alert when the eventbrite digest cron fails
 
@@ -11,4 +12,9 @@ User=jamditis
 Group=jamditis
 WorkingDirectory=/home/jamditis/projects/eventbrite-automation
 EnvironmentFile=/home/jamditis/projects/eventbrite-automation/.env.digest
-ExecStart=/usr/bin/timeout --foreground 120 /home/jamditis/projects/eventbrite-automation/venv/bin/python -m digest.alert_failure
+# The limit must be longer than every step that can time out, or a stalled mail
+# server stops the Telegram notice too. The longest case is 225 s: pass 30,
+# journal 15, mail connection 60 (30 for each of the 2 addresses of the mail
+# host), a stalled reply and QUIT 60, notice 60. Measured on 2026-12-15: pass
+# 0.1 s, journal 0.01 s, a mail address that does not answer 30.0 s, notice 0.9 s.
+ExecStart=/usr/bin/timeout --foreground 300 /home/jamditis/projects/eventbrite-automation/venv/bin/python -m digest.alert_failure
