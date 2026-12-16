@@ -81,6 +81,12 @@ def _record(**overrides):
         eventbrite_url=None,
         validation_warnings=[],
         is_virtual=True,
+        brief_description="Brief",
+        event_type="Virtual",
+        art_style=None,
+        image_prompt=None,
+        primary_color=None,
+        secondary_color=None,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -401,6 +407,24 @@ def test_failed_status_write_does_not_regenerate_the_image_again(monkeypatch, tm
 
     assert results == [True, False, True]
     assert len(uploads) == 1
+    assert not webhook_server._regenerated
+
+
+def test_changed_content_is_regenerated_after_a_failed_status_write(monkeypatch, tmp_path):
+    """Airtable can store the Status and still report a timeout. The next request
+    for the same row with other content must make a new image."""
+    airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    writes = iter([False, True])
+    airtable.update_status = lambda record_id, status: next(writes)
+    uploads = []
+    eventbrite = webhook_server.EventbriteClient()
+    eventbrite.upload_image = lambda path: uploads.append(path) or "logo-1"
+
+    webhook_server.regenerate_image_for_record("rec1234567890")
+    airtable.record.art_style = "watercolor"
+    assert webhook_server.regenerate_image_for_record("rec1234567890")["success"] is True
+    assert len(uploads) == 2
     assert not webhook_server._regenerated
 
 

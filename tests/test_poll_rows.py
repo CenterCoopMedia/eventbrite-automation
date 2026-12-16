@@ -21,8 +21,9 @@ def run(monkeypatch, tmp_path):
                 raise got.airtable_error
             return got.rows
 
-    def post(url, json, timeout):
+    def post(url, json, headers, timeout):
         got.posted.append((url, json))
+        got.headers = headers
         return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"status": "accepted"})
 
     def notify(text):
@@ -33,6 +34,7 @@ def run(monkeypatch, tmp_path):
     monkeypatch.setattr(poll_rows.requests, "post", post)
     monkeypatch.setattr(poll_rows, "_notify", notify)
     monkeypatch.setattr(poll_rows, "FAILURES_FILE", tmp_path / "state" / "failures")
+    monkeypatch.setattr(poll_rows, "WEBHOOK_SECRET", "test-secret")
     monkeypatch.delenv("EVENT_ROWS_SKIP", raising=False)
 
     def start(*args):
@@ -49,6 +51,7 @@ def test_rows_go_to_the_service_on_this_machine(run):
         ("http://127.0.0.1:5000/webhook/airtable", {"record_id": "recA"}),
         ("http://127.0.0.1:5000/webhook/airtable", {"record_id": "recB"}),
     ]
+    assert run.headers == {"X-Webhook-Secret": "test-secret"}
 
 
 def test_a_failed_row_is_not_polled_again(run):

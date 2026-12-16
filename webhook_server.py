@@ -29,7 +29,7 @@ from config import (
     PROCESSED_STATUS,
     REGENERATE_STATUS,
     WEBHOOK_REQUIRE_AUTH,
-    _pass,
+    WEBHOOK_SECRET,
     validate_config,
 )
 from eventbrite_client import EventbriteClient
@@ -68,8 +68,10 @@ _in_flight_lock = threading.Lock()
 # lifetime of the process.
 _created_events: dict = {}
 
-# Records whose image was regenerated in this process while the Status write failed.
-_regenerated = set()
+# Records whose image was regenerated in this process while the Status write
+# failed: record_id -> the content of that image, so a later request with other
+# content makes a new image.
+_regenerated: dict = {}
 
 # Bounded pool for background processing — an unbounded thread-per-request
 # model lets a request flood exhaust the Pi's memory.
@@ -85,12 +87,6 @@ def add_security_headers(response):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Cache-Control"] = "no-store"
     return response
-
-# Webhook secret. Enforcement is opt-in via WEBHOOK_REQUIRE_AUTH because the
-# deployed Airtable automation script doesn't send a secret yet. Once the
-# script includes {"secret": "..."} in its JSON body (or an X-Webhook-Secret
-# header), set WEBHOOK_REQUIRE_AUTH=true in .env to require it.
-WEBHOOK_SECRET = _pass("claude/eventbrite/webhook-secret") or os.getenv("WEBHOOK_SECRET", "")
 
 # Compiled regex for Airtable record ID validation
 RECORD_ID_RE = re.compile(r'rec[a-zA-Z0-9]{10,20}$')
@@ -506,10 +502,12 @@ def _regenerate_image_locked(record_id: str) -> dict:
 
         # A previous run updated the image but could not write the Status. The
         # timer sends the row again; write the Status only.
-        if record_id in _regenerated:
+        content = (event.title, event.brief_description, event.event_type, event.art_style,
+                   event.image_prompt, event.primary_color, event.secondary_color)
+        if _regenerated.get(record_id) == content:
             repaired = airtable.update_status(record_id, PROCESSED_STATUS)
             if repaired:
-                _regenerated.discard(record_id)
+                del _regenerated[record_id]
             return {"success": repaired, "record_id": record_id,
                     "message": "Image was already regenerated; status write retried"}
 
@@ -560,8 +558,9 @@ def _regenerate_image_locked(record_id: str) -> dict:
             # Reset status back to "Eventbrite draft created"
             if airtable.update_status(record_id, PROCESSED_STATUS):
                 logger.info("Status reset to '%s'", PROCESSED_STATUS)
+                _regenerated.pop(record_id, None)
             else:
-                _regenerated.add(record_id)
+                _regenerated[record_id] = content
 
             airtable.update_log(record_id, "Image regenerated successfully")
 

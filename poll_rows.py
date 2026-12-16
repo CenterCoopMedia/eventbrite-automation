@@ -19,7 +19,7 @@ from pathlib import Path
 import requests
 
 from airtable_client import AirtableClient
-from config import REGENERATE_STATUS
+from config import REGENERATE_STATUS, WEBHOOK_SECRET
 
 logger = logging.getLogger("eventbrite.poll")
 
@@ -33,6 +33,7 @@ JAWN_OPS = str(Path.home() / ".local" / "bin" / "jawn-ops")
 
 
 def send_rows(dry_run: bool) -> None:
+    headers = {"X-Webhook-Secret": WEBHOOK_SECRET} if WEBHOOK_SECRET else {}
     skip = set(os.getenv("EVENT_ROWS_SKIP", "").replace(",", " ").split())
     for record_id in AirtableClient().get_record_ids_by_status(POLLED_STATUSES):
         if record_id in skip:
@@ -40,7 +41,7 @@ def send_rows(dry_run: bool) -> None:
         if dry_run:
             print(record_id)
             continue
-        response = requests.post(SERVICE_URL, json={"record_id": record_id}, timeout=30)
+        response = requests.post(SERVICE_URL, json={"record_id": record_id}, headers=headers, timeout=30)
         response.raise_for_status()
         logger.info("Sent %s: %s", record_id, response.json().get("status"))
 
