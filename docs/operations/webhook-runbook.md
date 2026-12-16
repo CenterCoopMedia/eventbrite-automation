@@ -24,6 +24,25 @@ subsystem, which shares this repo but is otherwise independent.
 - **Deploy:** `git pull` in the checkout, then
   `sudo systemctl restart eventbrite-automation`.
 
+## Reading new event rows on a timer
+
+`event-rows.timer` runs `poll_rows.py` every 5 minutes. It asks Airtable for the
+IDs of the rows with Status "Todo" or "Regenerate image" and posts each one to
+the service on the same machine. A row can also arrive from the Airtable
+automation: the service claims each record once and skips a record that is done,
+so both can run together.
+
+- See what a run would send: `venv/bin/python poll_rows.py --dry-run`
+- Start: `sudo systemctl enable --now event-rows.timer`. Do the dry run first.
+- Stop: `sudo systemctl disable --now event-rows.timer`
+- Leave a row alone: add its record ID to `EVENT_ROWS_SKIP` in `.env`
+  (separated by commas or spaces). No restart is needed.
+- Logs: `journalctl -u event-rows.service`
+- After 6 failed runs in a row, one Telegram notice goes out, and one more when
+  the runs work again.
+- A row with "Needs review" is not read. Set it to "Todo" to try again, or to
+  "Regenerate image" if it already has an event.
+
 ## How failures surface
 
 The system is built so failures are visible in three places, in order of
@@ -89,6 +108,8 @@ curl -X POST https://eventbrite.amditis.tech/webhook/airtable \
 ## Common incidents
 
 ### Record stuck in "Todo" / nothing happened
+- Check the timer, if it is on: `systemctl list-timers event-rows.timer` and
+  `journalctl -u event-rows.service`.
 - Check the automation ran in Airtable (Automations → run history).
 - Check the tunnel: `curl https://eventbrite.amditis.tech/`. If the local
   port answers but the public URL doesn't, restart the Cloudflare tunnel.

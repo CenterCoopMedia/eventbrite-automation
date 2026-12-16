@@ -33,6 +33,7 @@ def clean_state():
         with webhook_server._in_flight_lock:
             webhook_server._in_flight.clear()
         webhook_server._created_events.clear()
+        webhook_server._regenerated.clear()
 
     _clear()
     yield
@@ -372,6 +373,35 @@ def test_regenerate_without_event_id_fails_with_log(monkeypatch, tmp_path):
 
     assert result["success"] is False
     assert any("Regeneration failed" in msg for _, msg in airtable.log_entries)
+    assert airtable.status_updates == [("rec1234567890", ERROR_STATUS)]
+
+
+def test_failed_regeneration_leaves_the_regenerate_status(monkeypatch, tmp_path):
+    """A row that stays at "Regenerate image" would be sent again by the timer."""
+    airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    failing = SimpleNamespace(upload_image=lambda path: "logo-1",
+                              update_event_image=lambda event_id, logo_id: False)
+    monkeypatch.setattr(webhook_server, "EventbriteClient", lambda: failing)
+
+    assert webhook_server.regenerate_image_for_record("rec1234567890")["success"] is False
+    assert airtable.status_updates == [("rec1234567890", ERROR_STATUS)]
+
+
+def test_failed_status_write_does_not_regenerate_the_image_again(monkeypatch, tmp_path):
+    airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    writes = iter([False, False, True])
+    airtable.update_status = lambda record_id, status: next(writes)
+    uploads = []
+    eventbrite = webhook_server.EventbriteClient()
+    eventbrite.upload_image = lambda path: uploads.append(path) or "logo-1"
+
+    results = [webhook_server.regenerate_image_for_record("rec1234567890")["success"] for _ in range(3)]
+
+    assert results == [True, False, True]
+    assert len(uploads) == 1
+    assert not webhook_server._regenerated
 
 
 def test_regenerate_recovers_event_id_from_url(monkeypatch, tmp_path):

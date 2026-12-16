@@ -77,21 +77,16 @@ fi
 # Step 5: Install systemd service + logrotate config
 echo ""
 echo "[5/6] Installing systemd service..."
-SERVICE_FILE="deploy/eventbrite-automation.service"
-
-# Rewrite the unit for the actual user and checkout location, whatever they
-# are (the checked-in unit is a template). Write to a temp copy so the repo
-# file stays pristine.
+# Rewrite each unit for the actual user and checkout location, whatever they
+# are (the checked-in units are templates). The repo files stay pristine.
 CURRENT_USER=$(whoami)
-TMP_SERVICE=$(mktemp)
-sed -e "s|^User=.*|User=$CURRENT_USER|" \
-    -e "s|^Group=.*|Group=$CURRENT_USER|" \
-    -e "s|/home/jamditis/eventbrite-automation|$PROJECT_DIR|g" \
-    "$SERVICE_FILE" > "$TMP_SERVICE"
-echo "  Service configured for user=$CURRENT_USER dir=$PROJECT_DIR"
-
-sudo cp "$TMP_SERVICE" /etc/systemd/system/eventbrite-automation.service
-rm -f "$TMP_SERVICE"
+for UNIT in eventbrite-automation.service event-rows.service event-rows.timer; do
+    sed -e "s|^User=.*|User=$CURRENT_USER|" \
+        -e "s|^Group=.*|Group=$CURRENT_USER|" \
+        -e "s|/home/jamditis/eventbrite-automation|$PROJECT_DIR|g" \
+        "deploy/$UNIT" | sudo tee "/etc/systemd/system/$UNIT" > /dev/null
+done
+echo "  Units configured for user=$CURRENT_USER dir=$PROJECT_DIR"
 
 # Log rotation for the append-mode log files (they grow unbounded otherwise)
 sudo cp deploy/logrotate-eventbrite-automation /etc/logrotate.d/eventbrite-automation
@@ -131,6 +126,9 @@ echo "   sudo systemctl start eventbrite-automation"
 echo ""
 echo "3. Enable auto-start on boot:"
 echo "   sudo systemctl enable eventbrite-automation"
+echo ""
+echo "   The timer that reads new event rows stays off. To start it, see"
+echo "   docs/operations/webhook-runbook.md"
 echo ""
 echo "4. Check service status:"
 echo "   sudo systemctl status eventbrite-automation"

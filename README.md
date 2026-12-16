@@ -68,7 +68,7 @@ cp deploy/.env.example .env
 python webhook_server.py --port 5000
 
 # Or use gunicorn for production
-gunicorn webhook_server:app -b 0.0.0.0:5000
+gunicorn webhook_server:app -b 127.0.0.1:5000
 ```
 
 ## API credentials required

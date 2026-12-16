@@ -21,7 +21,7 @@ Environment="PATH=/home/jamditis/eventbrite-automation/venv/bin:/usr/local/bin:/
 # must land in the same process. gthread also heartbeats from the main
 # thread, so long-running requests (process_all) don't get the worker killed
 # by --timeout mid-batch.
-ExecStart=/home/jamditis/eventbrite-automation/venv/bin/gunicorn webhook_server:app -b 0.0.0.0:5000 --worker-class gthread --workers 1 --threads 8 --timeout 120 --graceful-timeout 30
+ExecStart=/home/jamditis/eventbrite-automation/venv/bin/gunicorn webhook_server:app -b 127.0.0.1:5000 --worker-class gthread --workers 1 --threads 8 --timeout 120 --graceful-timeout 30
 Restart=always
 RestartSec=10
 
