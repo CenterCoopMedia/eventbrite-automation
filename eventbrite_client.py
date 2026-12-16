@@ -679,69 +679,6 @@ class EventbriteClient:
             logger.exception("Venue creation failed — location will show as TBD")
             return None
 
-    def get_event_logo_url(self, event_id: str) -> str | None:
-        """
-        Fetch the public URL of an event's logo image.
-
-        Args:
-            event_id: Eventbrite event ID
-
-        Returns:
-            Public URL of the logo image, or None if not found
-        """
-        response = self.session.get(
-            f"{self.base_url}/events/{event_id}/",
-            headers=self.headers,
-            timeout=HTTP_TIMEOUT,
-        )
-
-        if response.status_code == 200:
-            data = response.json()
-            logo = data.get("logo")
-            if logo:
-                # Try different URL fields - Eventbrite uses "original" for full-res
-                return (
-                    logo.get("original", {}).get("url")
-                    or logo.get("url")
-                )
-        return None
-
-    def update_event_image(self, event_id: str, logo_id: str) -> bool:
-        """
-        Update the image/logo on an existing Eventbrite event.
-
-        Args:
-            event_id: Eventbrite event ID
-            logo_id: New logo ID from uploaded image
-
-        Returns:
-            True if update succeeded, False otherwise
-        """
-        logger.info("Updating image for event %s...", event_id)
-
-        payload = {
-            "event": {
-                "logo_id": logo_id,
-            }
-        }
-
-        response = self.session.post(
-            f"{self.base_url}/events/{event_id}/",
-            headers=self.headers,
-            json=payload,
-            timeout=HTTP_TIMEOUT,
-        )
-
-        if response.status_code == 200:
-            logger.info("Image updated successfully for event %s", event_id)
-            return True
-
-        logger.error(
-            "Failed to update image for event %s (status %s): %s",
-            event_id, response.status_code, response.text[:500],
-        )
-        return False
-
     def _format_datetime_local(self, dt: datetime | None) -> str:
         """Format datetime for Eventbrite API as local time (without Z suffix).
 

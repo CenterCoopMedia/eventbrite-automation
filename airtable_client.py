@@ -7,7 +7,7 @@ Handles fetching new event requests and updating records with Eventbrite URLs.
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pyairtable import Api
 
@@ -17,10 +17,11 @@ from config import (
     AIRTABLE_PAT,
     AIRTABLE_TABLE_ID,
     PROCESSED_STATUS,
-    UNPROCESSED_STATUSES,
 )
 
 logger = logging.getLogger("eventbrite.airtable")
+
+NO_LISTING = "No Eventbrite listing"
 
 
 @dataclass
@@ -40,11 +41,6 @@ class EventRecord:
     requester: str | None = None
     status: str | None = None
     eventbrite_status: str | None = None
-    # Image generation customization
-    art_style: str | None = None  # e.g., "minimalist", "watercolor", "bold geometric"
-    image_prompt: str | None = None  # Additional prompt guidance
-    primary_color: str | None = None  # Hex code or color name
-    secondary_color: str | None = None  # Hex code or color name
     # Eventbrite tracking
     eventbrite_event_id: str | None = None  # For updating existing events
     eventbrite_url: str | None = None  # URL of the created event
@@ -108,56 +104,35 @@ class AirtableClient:
         self.api = Api(AIRTABLE_PAT, timeout=(10, 60))
         self.table = self.api.table(AIRTABLE_BASE_ID, AIRTABLE_TABLE_ID)
 
-    def get_all_records(self) -> list[dict]:
-        """Fetch all records without any filtering (for debugging)."""
-        return self.table.all()
-
-    def get_table_fields(self) -> list[str]:
-        """
-        Get all field names from the first record in the table.
-
-        Useful for debugging field name mismatches.
-        """
-        records = self.table.all(max_records=1)
-        if records:
-            return list(records[0]["fields"].keys())
-        return []
-
-    def get_unprocessed_records(self) -> list[EventRecord]:
-        """
-        Fetch all records that haven't been processed yet.
-
-        Returns records where Status field is blank, Todo, In progress, or Needs review.
-        """
-        status_field = AIRTABLE_FIELDS.get("status")
-
-        try:
-            if status_field:
-                # Build OR formula for all unprocessed statuses
-                # Handle blank/empty as a special case
-                conditions = []
-                for status in UNPROCESSED_STATUSES:
-                    if status == "":
-                        conditions.append(f"{{{status_field}}} = BLANK()")
-                        conditions.append(f"{{{status_field}}} = ''")
-                    else:
-                        conditions.append(f"{{{status_field}}} = '{status}'")
-
-                formula = f"OR({', '.join(conditions)})"
-                records = self.table.all(formula=formula)
-            else:
-                records = self.table.all()
-        except Exception as e:
-            logger.warning("Could not filter by Status field (%s); fetching all records", e)
-            records = self.table.all()
-
-        return [self._parse_record(r) for r in records]
-
     def get_record_ids_by_status(self, statuses: tuple[str, ...]) -> list[str]:
         """IDs of the rows with one of these statuses. Raises when Airtable fails."""
         field = AIRTABLE_FIELDS["status"]
         formula = f"OR({', '.join(f'{{{field}}} = {status!r}' for status in statuses)})"
         return [r["id"] for r in self.table.all(formula=formula, fields=[field])]
+
+    def get_new_form_row_ids(self, created_after: datetime) -> list[str]:
+        """IDs of complete rows without a Status that still need a draft.
+
+        The form leaves Status blank. Raises when Airtable fails or a field name
+        changed, so that new rows are never ignored without a sign."""
+        f = AIRTABLE_FIELDS
+        required = [f[k] for k in ("title", "brief_description", "full_description",
+                                   "start_datetime", "end_datetime")]
+        existing = [f["eventbrite_event_id"], f["eventbrite_url"]]
+        rows = self.table.all(formula=f"{{{f['status']}}} = BLANK()",
+                              fields=[*required, *existing, f["listing"]])
+
+        def when(text: str) -> datetime:
+            return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+        return [
+            row["id"] for row in rows
+            if when(row["createdTime"]) > created_after
+            and all(row["fields"].get(name) for name in required)
+            and not any(row["fields"].get(name) for name in existing)
+            and row["fields"].get(f["listing"]) != NO_LISTING
+            and when(row["fields"][f["start_datetime"]]) > datetime.now(UTC)
+        ]
 
     def get_record_by_id(self, record_id: str) -> EventRecord | None:
         """Fetch a specific record by ID."""
@@ -216,52 +191,6 @@ class AirtableClient:
                 "Error updating record %s — make sure '%s' is a valid option in the Status field",
                 record_id, PROCESSED_STATUS,
             )
-            return False
-
-    def add_image_attachment(
-        self,
-        record_id: str,
-        image_url: str,
-        filename: str | None = None,
-    ) -> bool:
-        """
-        Add an image attachment to the Generated images field.
-
-        Appends to existing attachments rather than replacing them,
-        so we keep a history of all generated images.
-
-        Args:
-            record_id: Airtable record ID
-            image_url: Public URL of the image to attach
-            filename: Optional filename for the attachment
-
-        Returns:
-            True if update succeeded, False otherwise
-        """
-        attachment_field = AIRTABLE_FIELDS.get("generated_images")
-
-        if not attachment_field:
-            logger.warning("No Generated images field configured")
-            return False
-
-        try:
-            # First, get existing attachments so we can append
-            record = self.table.get(record_id)
-            existing = record.get("fields", {}).get(attachment_field, [])
-
-            # Build new attachment
-            new_attachment = {"url": image_url}
-            if filename:
-                new_attachment["filename"] = filename
-
-            # Append new attachment to existing ones
-            updated_attachments = [*existing, new_attachment]
-
-            self.table.update(record_id, {attachment_field: updated_attachments})
-            logger.info("Added image attachment to record %s", record_id)
-            return True
-        except Exception:
-            logger.exception("Error adding attachment to %s", record_id)
             return False
 
     def update_status(self, record_id: str, new_status: str) -> bool:
@@ -373,47 +302,7 @@ class AirtableClient:
             requester=fields.get(AIRTABLE_FIELDS.get("requester", ""), None),
             status=fields.get(AIRTABLE_FIELDS.get("status", ""), None),
             eventbrite_status=fields.get(AIRTABLE_FIELDS.get("eventbrite_status", ""), None),
-            # Image generation customization
-            art_style=fields.get(AIRTABLE_FIELDS.get("art_style", ""), None),
-            image_prompt=fields.get(AIRTABLE_FIELDS.get("image_prompt", ""), None),
-            primary_color=fields.get(AIRTABLE_FIELDS.get("primary_color", ""), None),
-            secondary_color=fields.get(AIRTABLE_FIELDS.get("secondary_color", ""), None),
             # Eventbrite tracking
             eventbrite_event_id=fields.get(AIRTABLE_FIELDS.get("eventbrite_event_id", ""), None),
             eventbrite_url=fields.get(AIRTABLE_FIELDS.get("eventbrite_url", ""), None),
         )
-
-
-def test_connection():
-    """Test the Airtable connection."""
-    print("Testing Airtable connection...")
-    client = AirtableClient()
-
-    # First, show available fields
-    print("\nChecking table fields...")
-    fields = client.get_table_fields()
-    if fields:
-        print("Available fields in table:")
-        for f in fields:
-            print(f"  - {f}")
-    else:
-        print("No records found in table (or table is empty)")
-
-    # Try to fetch records
-    print("\nFetching unprocessed records...")
-    records = client.get_unprocessed_records()
-    print(f"Found {len(records)} unprocessed records")
-
-    for record in records[:3]:  # Show first 3
-        print(f"\n  Title: {record.title}")
-        print(f"  Type: {record.event_type}")
-        print(f"  Pricing: {record.pricing}")
-        print(f"  Start: {record.start_datetime}")
-        print(f"  Virtual: {record.is_virtual}")
-        print(f"  Free: {record.is_free}")
-
-    return len(records) >= 0  # Success if no exception
-
-
-if __name__ == "__main__":
-    test_connection()

@@ -25,6 +25,7 @@ from flask import Flask, jsonify, request
 
 from airtable_client import AirtableClient
 from config import (
+    DEFAULT_BANNER,
     ERROR_STATUS,
     PROCESSED_STATUS,
     REGENERATE_STATUS,
@@ -33,7 +34,7 @@ from config import (
     validate_config,
 )
 from eventbrite_client import EventbriteClient
-from image_generator import ImageGenerator
+from telegram_notice import send_or_keep_notice
 
 
 def _setup_logging():
@@ -68,10 +69,9 @@ _in_flight_lock = threading.Lock()
 # lifetime of the process.
 _created_events: dict = {}
 
-# Records whose image was regenerated in this process while the Status write
-# failed: record_id -> the event and the content of that image, so a later request
-# for another event or other content makes a new image.
-_regenerated: dict = {}
+# Records with a failure notice whose Status write failed. The timer sends such a
+# row again, and the next failure must not send a second notice.
+_failures_told: set = set()
 
 # Bounded pool for background processing — an unbounded thread-per-request
 # model lets a request flood exhaust the Pi's memory.
@@ -144,17 +144,34 @@ def _release(record_id: str):
         _in_flight.discard(record_id)
 
 
-def _record_failure(airtable, record_id: str, message: str):
+def _record_failure(airtable, record_id: str, message: str) -> bool:
     """Make a failure visible in Airtable: Logs entry + Status change.
 
     Setting Status to ERROR_STATUS ("Needs review") means staff see failures
     in the Status column instead of records silently sitting in "Todo".
+    Returns whether the Status was written.
     """
     try:
         airtable.update_log(record_id, message)
-        airtable.update_status(record_id, ERROR_STATUS)
+        return airtable.update_status(record_id, ERROR_STATUS)
     except Exception:
         logger.exception("Could not record failure in Airtable for %s", record_id)
+        return False
+
+
+def _report_failed_draft(airtable, record_id: str, event, error: Exception):
+    """Record the failure in Airtable and send one notice for it. The Status change
+    can start a second run through the Airtable automation; that run reads
+    ERROR_STATUS and sends no second notice."""
+    told = record_id in _failures_told or (event is not None and event.status == ERROR_STATUS)
+    if _record_failure(airtable, record_id, f"Processing error: {error}"):
+        _failures_told.discard(record_id)
+        result = f'The row is set to "{ERROR_STATUS}". The reason is in its Logs field.'
+    else:
+        _failures_told.add(record_id)
+        result = "The Airtable row could not be updated."
+    if not told:
+        send_or_keep_notice(f"Eventbrite draft not made: {event.title[:200] if event else record_id}\n{result}")
 
 
 def process_record(record_id: str) -> dict:
@@ -169,23 +186,20 @@ def process_record(record_id: str) -> dict:
 
 
 def _process_record_locked(record_id: str) -> dict:
-    airtable = None
-    image_path = None
+    airtable = event = None
     try:
         # Initialize clients
         airtable = AirtableClient()
         eventbrite = EventbriteClient()
-        image_gen = ImageGenerator()
 
         # Get the record
         event = airtable.get_record_by_id(record_id)
         if event is None:
             return {"success": False, "error": f"Record not found: {record_id}"}
 
-        # Check if this is a regenerate request
         if event.status == REGENERATE_STATUS:
-            logger.info("Regenerate status detected for %s, routing to image regeneration", record_id)
-            return _regenerate_image_locked(record_id)
+            _record_failure(airtable, record_id, "Ask Pattern in Slack for a custom banner")
+            return {"success": False, "error": "custom_banner", "record_id": record_id}
 
         # Check if already processed
         if event.status == PROCESSED_STATUS:
@@ -196,14 +210,15 @@ def _process_record_locked(record_id: str) -> dict:
         # repair the Airtable state instead. The in-process cache covers the
         # case where the previous run couldn't write the event ID to Airtable
         # at all.
-        known_event_id = event.eventbrite_event_id
+        stored_event_id = event.eventbrite_event_id or AirtableClient.extract_event_id_from_url(event.eventbrite_url)
+        known_event_id = stored_event_id
         known_url = event.eventbrite_url
         if not known_event_id and record_id in _created_events:
             known_event_id, known_url = _created_events[record_id]
-        # A row with a stored event ID and ERROR_STATUS is a failed regeneration that
-        # waits for staff. A late request must not mark it as done. An ID that only
-        # _created_events has is a draft that still needs the repair below.
-        if event.eventbrite_event_id and event.status == ERROR_STATUS:
+        # A row with a stored event and ERROR_STATUS waits for staff. A late request
+        # must not mark it as done. An ID that only _created_events has is a draft
+        # that still needs the repair below.
+        if stored_event_id and event.status == ERROR_STATUS:
             logger.warning("Record %s needs review and has an event; skipping", record_id)
             return {"success": False, "error": "needs_review", "record_id": record_id}
         if known_event_id:
@@ -230,14 +245,8 @@ def _process_record_locked(record_id: str) -> dict:
         if warnings:
             logger.warning("Validation warnings for %s: %s", record_id, warnings)
 
-        # Generate image
-        logger.info("Generating image for: %s", event.title)
-        generated = image_gen.generate_event_image(event)
-        image_path = generated.path
-
-        # Upload to Eventbrite
-        logger.info("Uploading image to Eventbrite...")
-        logo_id = eventbrite.upload_image(image_path)
+        logger.info("Uploading the default banner to Eventbrite...")
+        logo_id = eventbrite.upload_image(DEFAULT_BANNER)
 
         # Create draft event
         logger.info("Creating draft event...")
@@ -251,6 +260,10 @@ def _process_record_locked(record_id: str) -> dict:
         # update, then the full status+URL update.
         id_stored = airtable.update_event_id(record_id, eb_event.event_id)
         marked = airtable.mark_as_processed(event.record_id, eb_event.url, eb_event.event_id)
+        send_or_keep_notice(
+            f"New Eventbrite draft (unpublished): {event.title[:200]}\n{eb_event.url}"
+            + ("" if marked else "\nThe Airtable row was not updated. Do not make a second listing.")
+        )
         if not marked:
             logger.critical(
                 "Draft %s created (%s) but Airtable status update FAILED for %s "
@@ -274,31 +287,8 @@ def _process_record_locked(record_id: str) -> dict:
                 "eventbrite_event_id": eb_event.event_id,
             }
 
-        # Everything below is best-effort archival/logging: the draft exists
-        # and Airtable reflects it, so a failure here must never downgrade the
-        # record to a failed state.
-        try:
-            if generated.used_fallback:
-                airtable.update_log(
-                    record_id,
-                    f"AI image generation failed ({generated.error}); used default CCM banner. "
-                    "Set status to 'Regenerate image' to retry.",
-                )
-            for warning in eb_event.warnings:
-                airtable.update_log(record_id, f"Warning: {warning}")
-
-            # Save image to Airtable attachment field for archive
-            logo_url = eventbrite.get_event_logo_url(eb_event.event_id)
-            if logo_url:
-                timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                filename = f"{event.title[:30]}_{timestamp}.png"
-                airtable.add_image_attachment(event.record_id, logo_url, filename)
-            else:
-                logger.info("Could not fetch logo URL for attachment archive")
-        except Exception:
-            logger.exception(
-                "Post-persistence archival step failed for %s (record is fine)", record_id
-            )
+        for warning in eb_event.warnings:
+            airtable.update_log(record_id, f"Warning: {warning}")
 
         logger.info("Successfully processed %s: %s", record_id, eb_event.url)
         return {
@@ -312,22 +302,8 @@ def _process_record_locked(record_id: str) -> dict:
 
     except Exception as e:
         logger.exception("Error processing record %s", record_id)
-        if airtable is not None:
-            _record_failure(airtable, record_id, f"Processing error: {e}")
-        else:
-            try:
-                _record_failure(AirtableClient(), record_id, f"Processing error: {e}")
-            except Exception:
-                logger.exception("Could not report failure to Airtable for %s", record_id)
+        _report_failed_draft(airtable, record_id, event, e)
         return {"success": False, "error": "processing_failed", "record_id": record_id}
-    finally:
-        # Always clean up the temp image, including on failure
-        if image_path is not None:
-            try:
-                if image_path.exists():
-                    image_path.unlink()
-            except OSError:
-                logger.warning("Could not remove temp image %s", image_path)
 
 
 def process_record_async(record_id: str):
@@ -375,11 +351,6 @@ def airtable_webhook():
         "record_id": "recXXXXXX"
     }
 
-    Or for processing all unprocessed records:
-    {
-        "action": "process_all"
-    }
-
     Use sync=true to wait for completion (for manual testing):
     {
         "record_id": "recXXXXXX",
@@ -401,24 +372,7 @@ def airtable_webhook():
         # Check if caller wants synchronous processing (for testing)
         sync_mode = data.get("sync", False)
 
-        # Handle different actions
-        if data.get("action") == "process_all":
-            # Process all unprocessed records (always sync for this action)
-            airtable = AirtableClient()
-            records = airtable.get_unprocessed_records()
-
-            results = []
-            for record in records:
-                result = process_record(record.record_id)
-                results.append(result)
-
-            return jsonify({
-                "success": True,
-                "processed": len(results),
-                "results": results,
-            })
-
-        elif "record_id" in data:
+        if "record_id" in data:
             record_id = data["record_id"]
 
             if not _valid_record_id(record_id):
@@ -433,12 +387,10 @@ def airtable_webhook():
                     return jsonify(result), 500
             else:
                 # Async processing (default for Airtable webhooks).
-                # Reject duplicate fires for a record that's already in flight
-                # on either path — a regenerate in progress must not be
-                # clobbered by a regular processing fire.
+                # Reject duplicate fires for a record that's already in flight.
                 with _status_lock:
                     current = processing_status.get(record_id, {})
-                if current.get("status") in ("processing", "regenerating"):
+                if current.get("status") == "processing":
                     return jsonify({
                         "status": "already_processing",
                         "record_id": record_id,
@@ -457,7 +409,7 @@ def airtable_webhook():
 
         else:
             return jsonify({
-                "error": "Invalid request. Provide 'record_id' or 'action': 'process_all'"
+                "error": "Invalid request. Provide 'record_id'"
             }), 400
 
     except Exception:
@@ -478,223 +430,6 @@ def check_status(record_id: str):
         })
     else:
         return jsonify({"status": "unknown"}), 404
-
-
-def regenerate_image_for_record(record_id: str) -> dict:
-    """Regenerate image for an existing Eventbrite event."""
-    if not _try_claim(record_id):
-        logger.warning("Record %s is already being processed; skipping duplicate regenerate", record_id)
-        return {"success": False, "error": "already_processing", "record_id": record_id}
-    try:
-        return _regenerate_image_locked(record_id)
-    finally:
-        _release(record_id)
-
-
-def _regenerate_image_locked(record_id: str) -> dict:
-    airtable = None
-    image_path = None
-    try:
-        airtable = AirtableClient()
-        eventbrite = EventbriteClient()
-        image_gen = ImageGenerator()
-
-        # Get the record
-        event = airtable.get_record_by_id(record_id)
-        if event is None:
-            msg = f"Record not found: {record_id}"
-            logger.error("Regenerate failed: %s", msg)
-            return {"success": False, "error": msg}
-
-        # Resolve event ID — fall back to extracting from URL if field is empty
-        event_id = event.eventbrite_event_id
-        if not event_id and event.eventbrite_url:
-            event_id = AirtableClient.extract_event_id_from_url(event.eventbrite_url)
-            if event_id:
-                logger.info("Extracted event ID %s from URL (was missing from field)", event_id)
-                airtable.update_event_id(record_id, event_id)
-                airtable.update_log(record_id, f"Auto-recovered event ID {event_id} from URL")
-
-        if not event_id:
-            msg = "No Eventbrite event ID found and no URL to extract it from. Set status to 'Todo' to create the event first."
-            logger.error("Regenerate failed for %s: %s", record_id, msg)
-            _record_failure(airtable, record_id, f"Regeneration failed: {msg}")
-            return {"success": False, "error": msg, "record_id": record_id}
-
-        # A previous run updated the image but could not write the Status. The
-        # timer sends the row again; write the Status only.
-        content = (event_id, event.title, event.brief_description, event.event_type, event.art_style,
-                   event.image_prompt, event.primary_color, event.secondary_color)
-        if _regenerated.get(record_id) == content:
-            repaired = airtable.update_status(record_id, PROCESSED_STATUS)
-            if repaired:
-                del _regenerated[record_id]
-            return {"success": repaired, "record_id": record_id,
-                    "message": "Image was already regenerated; status write retried"}
-
-        logger.info("Regenerating image for: %s (Eventbrite event %s)", event.title, event_id)
-
-        # Generate new image
-        generated = image_gen.generate_event_image(event)
-        image_path = generated.path
-        if generated.used_fallback:
-            airtable.update_log(
-                record_id,
-                f"AI image generation failed during regeneration ({generated.error}); "
-                "used default CCM banner",
-            )
-
-        # Upload to Eventbrite
-        logger.info("Uploading new image to Eventbrite...")
-        logo_id = eventbrite.upload_image(image_path)
-
-        # Update the existing event with new image
-        success = eventbrite.update_event_image(event_id, logo_id)
-
-        if success:
-            # Save regenerated image to Airtable attachment field
-            logo_url = eventbrite.get_event_logo_url(event_id)
-            if logo_url:
-                timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                filename = f"{event.title[:30]}_regen_{timestamp}.png"
-                airtable.add_image_attachment(event.record_id, logo_url, filename)
-            else:
-                logger.info("Could not fetch logo URL for attachment archive")
-
-            # Reset status back to "Eventbrite draft created"
-            if airtable.update_status(record_id, PROCESSED_STATUS):
-                logger.info("Status reset to '%s'", PROCESSED_STATUS)
-                _regenerated.pop(record_id, None)
-            else:
-                _regenerated[record_id] = content
-
-            airtable.update_log(record_id, "Image regenerated successfully")
-
-            return {
-                "success": True,
-                "record_id": record_id,
-                "event_title": event.title,
-                "eventbrite_event_id": event_id,
-                "message": "Image regenerated and updated successfully",
-            }
-        else:
-            msg = "Failed to update Eventbrite event with new image"
-            logger.error("Regenerate failed for %s: %s", record_id, msg)
-            _record_failure(airtable, record_id, f"Regeneration failed: {msg}")
-            return {"success": False, "error": msg, "record_id": record_id}
-
-    except Exception as e:
-        logger.exception("Error regenerating image for %s", record_id)
-        try:
-            _record_failure(airtable or AirtableClient(), record_id, f"Regeneration error: {e}")
-        except Exception:
-            logger.exception("Could not report regeneration failure to Airtable for %s", record_id)
-        return {"success": False, "error": "regeneration_failed", "record_id": record_id}
-    finally:
-        if image_path is not None:
-            try:
-                if image_path.exists():
-                    image_path.unlink()
-            except OSError:
-                logger.warning("Could not remove temp image %s", image_path)
-
-
-def regenerate_image_async(record_id: str):
-    """Background worker to regenerate image and update status."""
-    _set_status(record_id, {
-        "status": "regenerating",
-        "started": datetime.now().isoformat(),
-    })
-
-    try:
-        result = regenerate_image_for_record(record_id)
-        _set_status(record_id, {
-            "status": "completed" if result.get("success") else "failed",
-            "result": result,
-            "completed": datetime.now().isoformat(),
-        })
-        logger.info("Image regeneration completed for %s: success=%s", record_id, result.get("success"))
-    except Exception:
-        _set_status(record_id, {
-            "status": "failed",
-            "completed": datetime.now().isoformat(),
-        })
-        logger.exception("Image regeneration failed for %s", record_id)
-
-
-@app.route("/webhook/regenerate-image", methods=["POST"])
-def regenerate_image_webhook():
-    """
-    Regenerate the image for an existing Eventbrite event.
-
-    Request body:
-    {
-        "record_id": "recXXXXXX"
-    }
-
-    Optional:
-    {
-        "record_id": "recXXXXXX",
-        "sync": true  // Wait for completion
-    }
-
-    The record must already have an Eventbrite event ID stored.
-    This generates a new image using current Airtable field values
-    (including any art_style, image_prompt, or color customizations)
-    and updates the existing Eventbrite event.
-    """
-    try:
-        data = request.get_json(silent=True)
-
-        if not data:
-            return jsonify({"error": "No JSON data provided"}), 400
-
-        auth_error = _auth_error(data)
-        if auth_error:
-            return auth_error
-
-        if "record_id" not in data:
-            return jsonify({"error": "record_id is required"}), 400
-
-        record_id = data["record_id"]
-
-        if not _valid_record_id(record_id):
-            return jsonify({"error": "Invalid record_id format"}), 400
-
-        sync_mode = data.get("sync", False)
-
-        logger.info("Image regeneration requested for %s", record_id)
-
-        if sync_mode:
-            # Synchronous processing
-            result = regenerate_image_for_record(record_id)
-            if result["success"]:
-                return jsonify(result), 200
-            else:
-                return jsonify(result), 500
-        else:
-            with _status_lock:
-                current = processing_status.get(record_id, {})
-            if current.get("status") in ("processing", "regenerating"):
-                return jsonify({
-                    "status": "already_processing",
-                    "record_id": record_id,
-                    "check_status": f"/webhook/status/{record_id}",
-                }), 202
-
-            _set_status(record_id, {"status": "regenerating", "started": datetime.now().isoformat()})
-            _executor.submit(regenerate_image_async, record_id)
-
-            return jsonify({
-                "status": "accepted",
-                "message": "Image regeneration started in background",
-                "record_id": record_id,
-                "check_status": f"/webhook/status/{record_id}",
-            }), 202
-
-    except Exception:
-        logger.exception("Regenerate image webhook error")
-        return jsonify({"error": "internal_server_error"}), 500
 
 
 @app.route("/webhook/test", methods=["POST", "GET"])

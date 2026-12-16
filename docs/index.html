@@ -2,9 +2,9 @@
 <!--
   eventbrite automation — https://centercoopmedia.github.io/eventbrite-automation
   internal CCM tool for automating Eventbrite event creation from Airtable form submissions.
-  submitting an event request triggers AI-generated banner images and a draft Eventbrite listing.
+  submitting an event request creates a draft Eventbrite listing.
 
-  stack: static HTML + google fonts (outfit, instrument serif, jetbrains mono) · python + flask webhook · gemini AI image generation · airtable + eventbrite APIs
+  stack: static HTML + google fonts (outfit, instrument serif, jetbrains mono) · python + flask webhook · airtable + eventbrite APIs
   built by: joe amditis  —  jamditis@gmail.com
 -->
 <html lang="en">
@@ -286,40 +286,6 @@
             vertical-align: middle;
         }
 
-        /* IMAGE SECTION */
-        .image-section {
-            background: var(--black);
-            color: var(--white);
-        }
-
-        .image-section .section-title {
-            color: var(--white);
-        }
-
-        .image-tips {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 2rem;
-            margin-top: 2rem;
-        }
-
-        .tip-card {
-            background: rgba(255,255,255,0.05);
-            border: 1px solid rgba(255,255,255,0.1);
-            padding: 1.5rem;
-        }
-
-        .tip-title {
-            font-weight: 600;
-            margin-bottom: 0.5rem;
-        }
-
-        .tip-desc {
-            color: var(--gray-400);
-            font-size: 0.9375rem;
-            line-height: 1.7;
-        }
-
         /* AFTER SUBMISSION */
         .after-section {
             background: var(--gray-100);
@@ -355,50 +321,6 @@
 
         .checklist-text strong {
             color: var(--black);
-        }
-
-        /* REGENERATE */
-        .regenerate-section {
-            background: var(--white);
-        }
-
-        .regenerate-steps {
-            max-width: 700px;
-            counter-reset: regen-step;
-        }
-
-        .regen-step {
-            display: flex;
-            gap: 1.5rem;
-            padding: 1.5rem 0;
-            border-bottom: 1px solid var(--gray-200);
-        }
-
-        .regen-step::before {
-            counter-increment: regen-step;
-            content: counter(regen-step);
-            width: 32px;
-            height: 32px;
-            background: var(--gray-100);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 600;
-            font-size: 0.875rem;
-            flex-shrink: 0;
-        }
-
-        .regen-content {
-            flex: 1;
-        }
-
-        .regen-title {
-            font-weight: 600;
-            margin-bottom: 0.25rem;
-        }
-
-        .regen-desc {
-            color: var(--gray-600);
         }
 
         /* TROUBLESHOOTING */
@@ -472,7 +394,7 @@
             <span class="hero-eyebrow">User guide</span>
             <h1 class="hero-title">Creating Eventbrite listings <em>automatically</em></h1>
             <p class="hero-subtitle">
-                Fill out the event request form in Airtable, and the system creates a draft Eventbrite listing for you — complete with an AI-generated promotional image.
+                Fill out the event request form in Airtable, and the system creates a draft Eventbrite listing for you.
             </p>
         </div>
     </header>
@@ -493,8 +415,8 @@
 
             <div class="step-card">
                 <span class="step-number">Step 2</span>
-                <h3 class="step-title">Wait about 2 minutes</h3>
-                <p class="step-desc">The system automatically creates an AI-generated banner image and sets up the Eventbrite listing.</p>
+                <h3 class="step-title">Wait about 5 minutes</h3>
+                <p class="step-desc">The system automatically sets up a draft Eventbrite listing with the default CCM banner.</p>
             </div>
 
             <div class="step-card">
@@ -513,7 +435,7 @@
         </div>
 
         <p class="fields-intro">
-            Fill in the event details and the system handles the rest. Image customization fields are optional — only use them if you want to guide the AI toward a specific look.
+            Fill in the event details and the system handles the rest. Every draft gets the default CCM banner. For a custom banner, ask Pattern in Slack.
         </p>
 
         <div class="fields-group">
@@ -571,7 +493,7 @@
             <div class="field-item">
                 <div class="field-name">Proposed end date/time</div>
                 <div>
-                    <div class="field-desc">When the event ends. If left blank, the system assumes 2 hours after the start time.</div>
+                    <div class="field-desc">When the event ends. The form requires it.</div>
                     <div class="field-example">Example: February 15, 2026 at 1:30 PM EST</div>
                 </div>
             </div>
@@ -640,7 +562,7 @@
             <div class="field-item">
                 <div class="field-name">Upload images <span class="optional-badge">Optional</span></div>
                 <div>
-                    <div class="field-desc">Upload any photos, logos, or graphics you want incorporated into the event image. If you provide an image, we may use it instead of AI generation.</div>
+                    <div class="field-desc">Upload any photos, logos, or graphics for the event image. The draft gets the default CCM banner, so add your own image in Eventbrite.</div>
                     <div class="field-example">Recommended size: 1920×1080 pixels (16:9 aspect ratio)</div>
                 </div>
             </div>
@@ -667,114 +589,12 @@
             </div>
         </div>
 
-        <div class="fields-group">
-            <h3 class="fields-group-title">Image customization <span class="optional-badge">All optional</span></h3>
-
-            <div class="field-item">
-                <div class="field-name">Art style</div>
-                <div>
-                    <div class="field-desc">Describe the visual style you want for the banner image. Leave blank for the default modern editorial style.</div>
-                    <div class="field-example">"minimalist" — clean lines, lots of white space, simple shapes</div>
-                    <div class="field-example">"watercolor" — soft, painted look with flowing colors</div>
-                    <div class="field-example">"bold geometric" — strong shapes, high contrast, modern feel</div>
-                    <div class="field-example">"retro poster" — vintage aesthetic, classic typography</div>
-                    <div class="field-example">"illustrated editorial" — like a magazine illustration</div>
-                    <div class="field-example">"abstract" — non-representational shapes and colors</div>
-                </div>
-            </div>
-
-            <div class="field-item">
-                <div class="field-name">Image prompt</div>
-                <div>
-                    <div class="field-desc">Additional guidance for the AI image generator. Describe specific imagery, themes, or visual elements you want included.</div>
-                    <div class="field-example">"Include imagery of community newspapers and local storefronts"</div>
-                    <div class="field-example">"Show people collaborating around a table with laptops"</div>
-                    <div class="field-example">"Use visual metaphors related to funding and growth, like seeds or building blocks"</div>
-                    <div class="field-example">"Feature microphones and recording equipment for a podcast theme"</div>
-                </div>
-            </div>
-
-            <div class="field-item">
-                <div class="field-name">Primary color</div>
-                <div>
-                    <div class="field-desc">The main color for the banner. Accepts hex codes or color names. This will be the dominant color in the design.</div>
-                    <div class="field-example">"#2E86AB" · "navy blue" · "forest green" · "coral" · "burgundy"</div>
-                    <div class="field-example">"#1a1a1a" for a dark/black theme</div>
-                    <div class="field-example">"warm terracotta" or "dusty rose" for specific tones</div>
-                </div>
-            </div>
-
-            <div class="field-item">
-                <div class="field-name">Secondary color</div>
-                <div>
-                    <div class="field-desc">An accent color used for highlights and secondary elements. Should complement the primary color.</div>
-                    <div class="field-example">"#38E6CF" (CCM teal) · "gold" · "burnt orange" · "soft pink"</div>
-                    <div class="field-example">Tip: Use contrasting colors for more visual impact</div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- IMAGE TIPS -->
-    <section class="image-section">
-        <div class="section-header">
-            <span class="section-number">03 — Image tips</span>
-            <h2 class="section-title">Getting better AI images</h2>
-        </div>
-
-        <div class="image-tips">
-            <div class="tip-card">
-                <h3 class="tip-title">Be specific with art style</h3>
-                <p class="tip-desc">Instead of "nice" or "professional," try specific styles like "flat illustration," "watercolor painting," or "geometric abstract."</p>
-            </div>
-
-            <div class="tip-card">
-                <h3 class="tip-title">Describe the mood</h3>
-                <p class="tip-desc">Words like "energetic," "calm," "serious," or "playful" help guide the overall feel of the image.</p>
-            </div>
-
-            <div class="tip-card">
-                <h3 class="tip-title">Mention relevant imagery</h3>
-                <p class="tip-desc">In the image prompt, suggest visual elements related to your topic: "newspapers," "microphones," "community gathering," etc.</p>
-            </div>
-
-            <div class="tip-card">
-                <h3 class="tip-title">Colors set the tone</h3>
-                <p class="tip-desc">Warm colors (red, orange) feel energetic. Cool colors (blue, green) feel calm. Use colors that match your event's vibe.</p>
-            </div>
-        </div>
-    </section>
-
-    <!-- EXAMPLES -->
-    <section class="examples-section" style="background: var(--gray-100);">
-        <div class="section-header">
-            <span class="section-number">Examples</span>
-            <h2 class="section-title">What the AI generates</h2>
-        </div>
-
-        <p class="fields-intro">
-            Here are some real examples of AI-generated event banners. Each one was created automatically based on the event title and optional customization fields.
-        </p>
-
-        <div class="examples-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 2rem; margin-top: 2rem;">
-            <div class="example-card" style="background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.08);">
-                <img src="images/example-1.jpg" alt="Example banner: How journalism collaboratives can raise money" style="width: 100%; aspect-ratio: 2/1; object-fit: cover;">
-                <div style="padding: 1.25rem;">
-                    <h3 style="font-size: 1rem; font-weight: 600; margin-bottom: 0.5rem;">How journalism collaboratives can raise money from small-dollar donors</h3>
-                    <p style="font-size: 0.875rem; color: var(--gray-600); margin: 0;">Art style: modern, clean, minimalist • Colors: #CA3553 / #000000</p>
-                </div>
-            </div>
-        </div>
-
-        <p style="margin-top: 2rem; font-size: 0.9rem; color: var(--gray-600);">
-            <em>More examples coming soon as we generate more event images!</em>
-        </p>
     </section>
 
     <!-- AFTER SUBMISSION -->
     <section class="after-section">
         <div class="section-header">
-            <span class="section-number">04 — After you submit</span>
+            <span class="section-number">03 — After you submit</span>
             <h2 class="section-title">What to do next</h2>
         </div>
 
@@ -782,7 +602,7 @@
             <div class="checklist-item">
                 <div class="checklist-icon">1</div>
                 <div class="checklist-text">
-                    <strong>Wait for the status to change.</strong> The Airtable record will update to "Eventbrite draft created" when the listing is ready. This usually takes about 2 minutes.
+                    <strong>Wait for the status to change.</strong> The Airtable record will update to "Eventbrite draft created" when the listing is ready. This usually takes about 5 minutes.
                 </div>
             </div>
 
@@ -796,70 +616,21 @@
             <div class="checklist-item">
                 <div class="checklist-icon">3</div>
                 <div class="checklist-text">
-                    <strong>Download the generated image (optional).</strong> The AI-generated banner is automatically saved to the "Generated images" attachment field in Airtable. You can download it for social media, newsletters, or other promotional materials.
+                    <strong>Review everything.</strong> Check the title, description, date, time, and image. Make any edits directly in Eventbrite.
                 </div>
             </div>
 
             <div class="checklist-item">
                 <div class="checklist-icon">4</div>
                 <div class="checklist-text">
-                    <strong>Review everything.</strong> Check the title, description, date, time, and image. Make any edits directly in Eventbrite.
+                    <strong>Add the Zoom link (for virtual events).</strong> Go to Edit event → Online event page → Add Zoom. Use the standard CCM Zoom: us06web.zoom.us/j/85076176419
                 </div>
             </div>
 
             <div class="checklist-item">
                 <div class="checklist-icon">5</div>
                 <div class="checklist-text">
-                    <strong>Add the Zoom link (for virtual events).</strong> Go to Edit event → Online event page → Add Zoom. Use the standard CCM Zoom: us06web.zoom.us/j/85076176419
-                </div>
-            </div>
-
-            <div class="checklist-item">
-                <div class="checklist-icon">6</div>
-                <div class="checklist-text">
                     <strong>Publish when ready.</strong> The listing is created as a draft. Click "Publish" in Eventbrite when you're ready to go live.
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- REGENERATE IMAGE -->
-    <section class="regenerate-section">
-        <div class="section-header">
-            <span class="section-number">05 — Don't like the image?</span>
-            <h2 class="section-title">How to regenerate it</h2>
-        </div>
-
-        <p class="fields-intro">
-            If the AI-generated image doesn't look right, you can regenerate it without creating a whole new Eventbrite listing.
-        </p>
-
-        <div class="regenerate-steps">
-            <div class="regen-step">
-                <div class="regen-content">
-                    <div class="regen-title">Update the image fields in Airtable</div>
-                    <div class="regen-desc">Go back to the Airtable record and add or change the Art style, Image prompt, or color fields. Be more specific about what you want this time.</div>
-                </div>
-            </div>
-
-            <div class="regen-step">
-                <div class="regen-content">
-                    <div class="regen-title">Change the Status to "Regenerate image"</div>
-                    <div class="regen-desc">In the Status dropdown, select "Regenerate image". This triggers the system to generate a new image using your updated settings.</div>
-                </div>
-            </div>
-
-            <div class="regen-step">
-                <div class="regen-content">
-                    <div class="regen-title">Wait for it to finish</div>
-                    <div class="regen-desc">The status will automatically change back to "Eventbrite draft created" when the new image is ready (usually about a minute).</div>
-                </div>
-            </div>
-
-            <div class="regen-step">
-                <div class="regen-content">
-                    <div class="regen-title">Check the result</div>
-                    <div class="regen-desc">Refresh the Eventbrite page to see the new image. You can repeat this process as many times as needed.</div>
                 </div>
             </div>
         </div>
@@ -868,7 +639,7 @@
     <!-- TROUBLESHOOTING -->
     <section class="trouble-section">
         <div class="section-header">
-            <span class="section-number">06 — Troubleshooting</span>
+            <span class="section-number">04 — Troubleshooting</span>
             <h2 class="section-title">Common questions</h2>
         </div>
 
@@ -879,8 +650,8 @@
             </div>
 
             <div class="trouble-card">
-                <div class="trouble-q">The image has weird text or looks off</div>
-                <div class="trouble-a">AI image generation isn't perfect. You can regenerate with different settings, or just upload your own image directly in Eventbrite.</div>
+                <div class="trouble-q">I want a custom banner</div>
+                <div class="trouble-a">Ask Pattern in Slack, or upload your own image in Eventbrite.</div>
             </div>
 
             <div class="trouble-card">
@@ -900,7 +671,7 @@
 
             <div class="trouble-card">
                 <div class="trouble-q">Can I upload my own image instead?</div>
-                <div class="trouble-a">Yes! In Eventbrite, go to the event → Edit → scroll to the image section → upload your own. The AI image is just a starting point.</div>
+                <div class="trouble-a">Yes! In Eventbrite, go to the event → Edit → scroll to the image section → upload your own.</div>
             </div>
         </div>
     </section>
@@ -939,8 +710,8 @@
 
   <script>
     console.log('%c eventbrite automation ', 'background: #CA3553; color: #ffffff; font-weight: bold; font-size: 16px; padding: 4px 8px; border-radius: 4px;')
-    console.log('%c fill out a form. get a draft Eventbrite listing in 2 minutes.', 'color: #CA3553; font-style: italic; font-size: 13px;')
-    console.log('%c stack: static HTML · python/flask webhook · gemini AI · airtable + eventbrite APIs', 'color: #999; font-size: 11px;')
+    console.log('%c fill out a form. get a draft Eventbrite listing in 5 minutes.', 'color: #CA3553; font-style: italic; font-size: 13px;')
+    console.log('%c stack: static HTML · python/flask webhook · airtable + eventbrite APIs', 'color: #999; font-size: 11px;')
     console.log('%c built by joe amditis  —  jamditis@gmail.com', 'color: #999; font-size: 11px;')
   </script>
 </body>

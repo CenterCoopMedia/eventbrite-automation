@@ -47,7 +47,7 @@ Cloudflare Tunnel
      v
 Raspberry Pi (gunicorn on port 5000)
      |
-     +--> Generates image with Gemini AI
+     +--> Uploads the default banner
      |
      +--> Creates draft on Eventbrite
      |
@@ -79,7 +79,6 @@ Create a `.env` file in the project root with:
 AIRTABLE_PAT=pat_xxxxxxxxxxxxxxxxxx
 AIRTABLE_BASE_ID=appXXXXXXXXXXXXXX
 AIRTABLE_TABLE_ID=tblXXXXXXXXXXXXXX
-GEMINI_API_KEY=AIza_xxxxxxxxxxxxxxxxxxxxxxxx
 EVENTBRITE_PRIVATE_TOKEN=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # Optional webhook authentication — see "Security notes" below before enabling
@@ -186,13 +185,6 @@ journalctl -u eventbrite-automation -f
 curl http://localhost:5000/
 ```
 
-**Process all unprocessed records:**
-```bash
-curl -X POST http://localhost:5000/webhook/airtable \
-  -H "Content-Type: application/json" \
-  -d '{"action": "process_all"}'
-```
-
 **Process specific record:**
 ```bash
 curl -X POST http://localhost:5000/webhook/airtable \
@@ -225,12 +217,6 @@ journalctl -u eventbrite-automation --no-pager -n 50
 1. Check .env has all required keys
 2. Verify API keys haven't expired
 3. Check error log: `cat /var/log/eventbrite-automation/webhook-error.log`
-
-### Image generation fails
-1. Check GEMINI_API_KEY is valid
-2. Verify internet connectivity
-3. The system falls back to `templates/default-banner.png` if Gemini fails,
-   and writes a note to the record's Logs field so staff can regenerate
 
 ## Updating
 
