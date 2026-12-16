@@ -85,9 +85,9 @@ def main() -> int:
 
     error = None
     try:
-        send_rows(args.dry_run)
         if not args.dry_run:
             send_waiting_notices()
+        send_rows(args.dry_run)
     except Exception as e:
         logger.exception("Run failed")
         error = e

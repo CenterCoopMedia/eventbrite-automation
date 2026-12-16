@@ -175,6 +175,8 @@ def test_notice_text_is_escaped(monkeypatch):
                         lambda argv, **kwargs: calls.append(argv) or SimpleNamespace(returncode=0))
     assert telegram_notice.send_notice("<b>Title</b> & more") is True
     assert calls[0][-1] == "&lt;b&gt;Title&lt;/b&gt; &amp; more"
+    telegram_notice.send_notice("\0" + "x" * 5000)
+    assert calls[1][-1] == "x" * 1000
 
 
 def test_a_draft_notice_that_was_not_sent_goes_out_on_a_later_run(run):
@@ -184,6 +186,7 @@ def test_a_draft_notice_that_was_not_sent_goes_out_on_a_later_run(run):
     run.start()
     assert run.notices == ["New draft"] * 2
     run.telegram_ok = True
+    run.airtable_error = ConnectionError()
     run.start()
     run.start()
     assert run.notices == ["New draft"] * 3
