@@ -7,7 +7,6 @@ from digest.config import ConfigError, load_config
 # source tuple and this fixture, not a scavenger hunt across success-path tests.
 _REQUIRED_ENV = {
     "EVENTBRITE_PRIVATE_TOKEN": "tok123",
-    "AIRTABLE_PAT": "pat123",
     "AIRTABLE_BASE_ID": "appABC",
     "DASHBOARD_API_KEY": "dash123",
     "JAWN_OPS_DASHBOARD_URL": "http://dash.test:8081",
@@ -32,6 +31,21 @@ def test_load_config_reads_env(env):
     assert cfg.smtp_password == "smtp123"
     assert cfg.smtp_user == "sender@ccm.example"
     assert cfg.smtp_from_email == "digest@ccm.example"
+
+
+def test_airtable_token_comes_from_pass_and_not_from_the_environment(env):
+    _set_required(env)
+    env.setenv("AIRTABLE_PAT", "stale-copy")
+    assert load_config().airtable_pat == "pat123"
+
+
+@pytest.mark.parametrize("body", ["echo 'gpg: decryption failed' >&2; exit 2", "exit 0"])
+def test_unreadable_airtable_token_names_the_pass_entry(env, pass_get, body):
+    _set_required(env)
+    env.setenv("AIRTABLE_PAT", "stale-copy")
+    pass_get(body)
+    with pytest.raises(ConfigError, match="claude/eventbrite/airtable-pat"):
+        load_config()
 
 
 @pytest.mark.parametrize("dashboard_key", [None, "", "   "])

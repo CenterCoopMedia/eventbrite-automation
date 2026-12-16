@@ -26,3 +26,18 @@ def env(monkeypatch):
         ):
             monkeypatch.delenv(key, raising=False)
     return monkeypatch
+
+
+@pytest.fixture(autouse=True)
+def pass_get(monkeypatch, tmp_path):
+    """Replace pass-get with a small script, so no test reads a real credential.
+    Returns a function that sets the script's body."""
+    script = tmp_path / "pass-get"
+
+    def set_body(body):
+        script.write_text(f"#!/bin/sh\n{body}\n")
+        script.chmod(0o700)
+
+    set_body('[ "$1" = claude/eventbrite/airtable-pat ] && echo pat123')
+    monkeypatch.setattr("digest.config.PASS_GET", str(script))
+    return set_body
