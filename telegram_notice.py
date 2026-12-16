@@ -15,10 +15,10 @@ WAITING_DIR = Path.home() / ".local" / "state" / "eventbrite-notices"
 
 def send_notice(text: str) -> bool:
     """Send plain text. Returns False, and logs, when it was not sent."""
-    # jawn-ops prefers these two variables to its own stored credentials, and an
-    # .env file can hold old values.
     # A text that Telegram or the command line refuses would block the kept notices.
     text = text.replace("\0", "")[:1000]
+    # jawn-ops prefers these two variables to its own stored credentials, and an
+    # .env file can hold old values.
     env = {k: v for k, v in os.environ.items() if k not in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")}
     try:
         result = subprocess.run(
