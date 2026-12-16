@@ -69,8 +69,8 @@ _in_flight_lock = threading.Lock()
 _created_events: dict = {}
 
 # Records whose image was regenerated in this process while the Status write
-# failed: record_id -> the content of that image, so a later request with other
-# content makes a new image.
+# failed: record_id -> the event and the content of that image, so a later request
+# for another event or other content makes a new image.
 _regenerated: dict = {}
 
 # Bounded pool for background processing — an unbounded thread-per-request
@@ -200,6 +200,11 @@ def _process_record_locked(record_id: str) -> dict:
         known_url = event.eventbrite_url
         if not known_event_id and record_id in _created_events:
             known_event_id, known_url = _created_events[record_id]
+        # A row with an event and ERROR_STATUS is a failed regeneration that waits
+        # for staff. A late request must not mark it as done.
+        if known_event_id and event.status == ERROR_STATUS:
+            logger.warning("Record %s needs review and has an event; skipping", record_id)
+            return {"success": False, "error": "needs_review", "record_id": record_id}
         if known_event_id:
             logger.warning(
                 "Record %s already has Eventbrite event %s but status %r; "
@@ -500,17 +505,6 @@ def _regenerate_image_locked(record_id: str) -> dict:
             logger.error("Regenerate failed: %s", msg)
             return {"success": False, "error": msg}
 
-        # A previous run updated the image but could not write the Status. The
-        # timer sends the row again; write the Status only.
-        content = (event.title, event.brief_description, event.event_type, event.art_style,
-                   event.image_prompt, event.primary_color, event.secondary_color)
-        if _regenerated.get(record_id) == content:
-            repaired = airtable.update_status(record_id, PROCESSED_STATUS)
-            if repaired:
-                del _regenerated[record_id]
-            return {"success": repaired, "record_id": record_id,
-                    "message": "Image was already regenerated; status write retried"}
-
         # Resolve event ID — fall back to extracting from URL if field is empty
         event_id = event.eventbrite_event_id
         if not event_id and event.eventbrite_url:
@@ -525,6 +519,17 @@ def _regenerate_image_locked(record_id: str) -> dict:
             logger.error("Regenerate failed for %s: %s", record_id, msg)
             _record_failure(airtable, record_id, f"Regeneration failed: {msg}")
             return {"success": False, "error": msg, "record_id": record_id}
+
+        # A previous run updated the image but could not write the Status. The
+        # timer sends the row again; write the Status only.
+        content = (event_id, event.title, event.brief_description, event.event_type, event.art_style,
+                   event.image_prompt, event.primary_color, event.secondary_color)
+        if _regenerated.get(record_id) == content:
+            repaired = airtable.update_status(record_id, PROCESSED_STATUS)
+            if repaired:
+                del _regenerated[record_id]
+            return {"success": repaired, "record_id": record_id,
+                    "message": "Image was already regenerated; status write retried"}
 
         logger.info("Regenerating image for: %s (Eventbrite event %s)", event.title, event_id)
 

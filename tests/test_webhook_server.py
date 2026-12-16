@@ -369,6 +369,15 @@ def test_auth_not_enforced_by_default(client, monkeypatch):
     assert resp.status_code == 202
 
 
+def test_late_request_does_not_clear_a_failed_regeneration(monkeypatch, tmp_path):
+    """The timer can read a row just before another request for it fails."""
+    airtable = FakeAirtable(record=_record(status=ERROR_STATUS, eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+
+    assert webhook_server.process_record("rec1234567890")["success"] is False
+    assert airtable.marked == [] and airtable.status_updates == []
+
+
 # --- Regeneration guardrails ------------------------------------------------
 
 def test_regenerate_without_event_id_fails_with_log(monkeypatch, tmp_path):
@@ -410,9 +419,10 @@ def test_failed_status_write_does_not_regenerate_the_image_again(monkeypatch, tm
     assert not webhook_server._regenerated
 
 
-def test_changed_content_is_regenerated_after_a_failed_status_write(monkeypatch, tmp_path):
+@pytest.mark.parametrize("field, value", [("art_style", "watercolor"), ("eventbrite_event_id", "1000")])
+def test_changed_row_is_regenerated_after_a_failed_status_write(monkeypatch, tmp_path, field, value):
     """Airtable can store the Status and still report a timeout. The next request
-    for the same row with other content must make a new image."""
+    for the same row with other content or another event must make a new image."""
     airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
     _wire_pipeline(monkeypatch, airtable, tmp_path)
     writes = iter([False, True])
@@ -422,7 +432,7 @@ def test_changed_content_is_regenerated_after_a_failed_status_write(monkeypatch,
     eventbrite.upload_image = lambda path: uploads.append(path) or "logo-1"
 
     webhook_server.regenerate_image_for_record("rec1234567890")
-    airtable.record.art_style = "watercolor"
+    setattr(airtable.record, field, value)
     assert webhook_server.regenerate_image_for_record("rec1234567890")["success"] is True
     assert len(uploads) == 2
     assert not webhook_server._regenerated
