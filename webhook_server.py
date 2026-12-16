@@ -9,7 +9,7 @@ Usage:
 
 For production on Raspberry Pi (single worker + threads so the in-memory
 processing-status map is shared by every request):
-    gunicorn webhook_server:app -b 0.0.0.0:5000 --worker-class gthread --workers 1 --threads 8
+    gunicorn webhook_server:app -b 127.0.0.1:5000 --worker-class gthread --workers 1 --threads 8
 """
 
 import argparse
@@ -29,7 +29,7 @@ from config import (
     PROCESSED_STATUS,
     REGENERATE_STATUS,
     WEBHOOK_REQUIRE_AUTH,
-    _pass,
+    WEBHOOK_SECRET,
     validate_config,
 )
 from eventbrite_client import EventbriteClient
@@ -68,6 +68,11 @@ _in_flight_lock = threading.Lock()
 # lifetime of the process.
 _created_events: dict = {}
 
+# Records whose image was regenerated in this process while the Status write
+# failed: record_id -> the event and the content of that image, so a later request
+# for another event or other content makes a new image.
+_regenerated: dict = {}
+
 # Bounded pool for background processing — an unbounded thread-per-request
 # model lets a request flood exhaust the Pi's memory.
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pipeline")
@@ -82,12 +87,6 @@ def add_security_headers(response):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Cache-Control"] = "no-store"
     return response
-
-# Webhook secret. Enforcement is opt-in via WEBHOOK_REQUIRE_AUTH because the
-# deployed Airtable automation script doesn't send a secret yet. Once the
-# script includes {"secret": "..."} in its JSON body (or an X-Webhook-Secret
-# header), set WEBHOOK_REQUIRE_AUTH=true in .env to require it.
-WEBHOOK_SECRET = _pass("claude/eventbrite/webhook-secret") or os.getenv("WEBHOOK_SECRET", "")
 
 # Compiled regex for Airtable record ID validation
 RECORD_ID_RE = re.compile(r'rec[a-zA-Z0-9]{10,20}$')
@@ -201,6 +200,12 @@ def _process_record_locked(record_id: str) -> dict:
         known_url = event.eventbrite_url
         if not known_event_id and record_id in _created_events:
             known_event_id, known_url = _created_events[record_id]
+        # A row with a stored event ID and ERROR_STATUS is a failed regeneration that
+        # waits for staff. A late request must not mark it as done. An ID that only
+        # _created_events has is a draft that still needs the repair below.
+        if event.eventbrite_event_id and event.status == ERROR_STATUS:
+            logger.warning("Record %s needs review and has an event; skipping", record_id)
+            return {"success": False, "error": "needs_review", "record_id": record_id}
         if known_event_id:
             logger.warning(
                 "Record %s already has Eventbrite event %s but status %r; "
@@ -499,7 +504,6 @@ def _regenerate_image_locked(record_id: str) -> dict:
         if event is None:
             msg = f"Record not found: {record_id}"
             logger.error("Regenerate failed: %s", msg)
-            airtable.update_log(record_id, f"Regeneration failed: {msg}")
             return {"success": False, "error": msg}
 
         # Resolve event ID — fall back to extracting from URL if field is empty
@@ -514,8 +518,19 @@ def _regenerate_image_locked(record_id: str) -> dict:
         if not event_id:
             msg = "No Eventbrite event ID found and no URL to extract it from. Set status to 'Todo' to create the event first."
             logger.error("Regenerate failed for %s: %s", record_id, msg)
-            airtable.update_log(record_id, f"Regeneration failed: {msg}")
+            _record_failure(airtable, record_id, f"Regeneration failed: {msg}")
             return {"success": False, "error": msg, "record_id": record_id}
+
+        # A previous run updated the image but could not write the Status. The
+        # timer sends the row again; write the Status only.
+        content = (event_id, event.title, event.brief_description, event.event_type, event.art_style,
+                   event.image_prompt, event.primary_color, event.secondary_color)
+        if _regenerated.get(record_id) == content:
+            repaired = airtable.update_status(record_id, PROCESSED_STATUS)
+            if repaired:
+                del _regenerated[record_id]
+            return {"success": repaired, "record_id": record_id,
+                    "message": "Image was already regenerated; status write retried"}
 
         logger.info("Regenerating image for: %s (Eventbrite event %s)", event.title, event_id)
 
@@ -547,8 +562,11 @@ def _regenerate_image_locked(record_id: str) -> dict:
                 logger.info("Could not fetch logo URL for attachment archive")
 
             # Reset status back to "Eventbrite draft created"
-            airtable.update_status(record_id, PROCESSED_STATUS)
-            logger.info("Status reset to '%s'", PROCESSED_STATUS)
+            if airtable.update_status(record_id, PROCESSED_STATUS):
+                logger.info("Status reset to '%s'", PROCESSED_STATUS)
+                _regenerated.pop(record_id, None)
+            else:
+                _regenerated[record_id] = content
 
             airtable.update_log(record_id, "Image regenerated successfully")
 
@@ -562,13 +580,13 @@ def _regenerate_image_locked(record_id: str) -> dict:
         else:
             msg = "Failed to update Eventbrite event with new image"
             logger.error("Regenerate failed for %s: %s", record_id, msg)
-            airtable.update_log(record_id, f"Regeneration failed: {msg}")
+            _record_failure(airtable, record_id, f"Regeneration failed: {msg}")
             return {"success": False, "error": msg, "record_id": record_id}
 
     except Exception as e:
         logger.exception("Error regenerating image for %s", record_id)
         try:
-            (airtable or AirtableClient()).update_log(record_id, f"Regeneration error: {e}")
+            _record_failure(airtable or AirtableClient(), record_id, f"Regeneration error: {e}")
         except Exception:
             logger.exception("Could not report regeneration failure to Airtable for %s", record_id)
         return {"success": False, "error": "regeneration_failed", "record_id": record_id}
@@ -694,7 +712,7 @@ def main():
     """Run the webhook server."""
     parser = argparse.ArgumentParser(description="Eventbrite automation webhook server")
     parser.add_argument("--port", type=int, default=5000, help="Port to run on")
-    parser.add_argument("--host", default="0.0.0.0", help="Host to bind to")
+    parser.add_argument("--host", default="127.0.0.1", help="Host to bind to")
     args = parser.parse_args()
 
     # Validate configuration

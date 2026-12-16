@@ -153,6 +153,12 @@ class AirtableClient:
 
         return [self._parse_record(r) for r in records]
 
+    def get_record_ids_by_status(self, statuses: tuple[str, ...]) -> list[str]:
+        """IDs of the rows with one of these statuses. Raises when Airtable fails."""
+        field = AIRTABLE_FIELDS["status"]
+        formula = f"OR({', '.join(f'{{{field}}} = {status!r}' for status in statuses)})"
+        return [r["id"] for r in self.table.all(formula=formula, fields=[field])]
+
     def get_record_by_id(self, record_id: str) -> EventRecord | None:
         """Fetch a specific record by ID."""
         try:

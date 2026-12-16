@@ -33,6 +33,7 @@ def clean_state():
         with webhook_server._in_flight_lock:
             webhook_server._in_flight.clear()
         webhook_server._created_events.clear()
+        webhook_server._regenerated.clear()
 
     _clear()
     yield
@@ -80,6 +81,12 @@ def _record(**overrides):
         eventbrite_url=None,
         validation_warnings=[],
         is_virtual=True,
+        brief_description="Brief",
+        event_type="Virtual",
+        art_style=None,
+        image_prompt=None,
+        primary_color=None,
+        secondary_color=None,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -362,6 +369,24 @@ def test_auth_not_enforced_by_default(client, monkeypatch):
     assert resp.status_code == 202
 
 
+def test_late_request_does_not_clear_a_failed_regeneration(monkeypatch, tmp_path):
+    """The timer can read a row just before another request for it fails."""
+    airtable = FakeAirtable(record=_record(status=ERROR_STATUS, eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+
+    assert webhook_server.process_record("rec1234567890")["success"] is False
+    assert airtable.marked == [] and airtable.status_updates == []
+
+
+def test_unlinked_draft_is_repaired_from_the_error_status(monkeypatch, tmp_path):
+    airtable = FakeAirtable(record=_record(status=ERROR_STATUS))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    webhook_server._created_events["rec1234567890"] = ("999", "https://eventbrite.com/e/999")
+
+    assert webhook_server.process_record("rec1234567890")["success"] is True
+    assert airtable.marked == [("rec1234567890", "https://eventbrite.com/e/999", "999")]
+
+
 # --- Regeneration guardrails ------------------------------------------------
 
 def test_regenerate_without_event_id_fails_with_log(monkeypatch, tmp_path):
@@ -372,6 +397,54 @@ def test_regenerate_without_event_id_fails_with_log(monkeypatch, tmp_path):
 
     assert result["success"] is False
     assert any("Regeneration failed" in msg for _, msg in airtable.log_entries)
+    assert airtable.status_updates == [("rec1234567890", ERROR_STATUS)]
+
+
+def test_failed_regeneration_leaves_the_regenerate_status(monkeypatch, tmp_path):
+    """A row that stays at "Regenerate image" would be sent again by the timer."""
+    airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    failing = SimpleNamespace(upload_image=lambda path: "logo-1",
+                              update_event_image=lambda event_id, logo_id: False)
+    monkeypatch.setattr(webhook_server, "EventbriteClient", lambda: failing)
+
+    assert webhook_server.regenerate_image_for_record("rec1234567890")["success"] is False
+    assert airtable.status_updates == [("rec1234567890", ERROR_STATUS)]
+
+
+def test_failed_status_write_does_not_regenerate_the_image_again(monkeypatch, tmp_path):
+    airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    writes = iter([False, False, True])
+    airtable.update_status = lambda record_id, status: next(writes)
+    uploads = []
+    eventbrite = webhook_server.EventbriteClient()
+    eventbrite.upload_image = lambda path: uploads.append(path) or "logo-1"
+
+    results = [webhook_server.regenerate_image_for_record("rec1234567890")["success"] for _ in range(3)]
+
+    assert results == [True, False, True]
+    assert len(uploads) == 1
+    assert not webhook_server._regenerated
+
+
+@pytest.mark.parametrize("field, value", [("art_style", "watercolor"), ("eventbrite_event_id", "1000")])
+def test_changed_row_is_regenerated_after_a_failed_status_write(monkeypatch, tmp_path, field, value):
+    """Airtable can store the Status and still report a timeout. The next request
+    for the same row with other content or another event must make a new image."""
+    airtable = FakeAirtable(record=_record(status="Regenerate image", eventbrite_event_id="999"))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    writes = iter([False, True])
+    airtable.update_status = lambda record_id, status: next(writes)
+    uploads = []
+    eventbrite = webhook_server.EventbriteClient()
+    eventbrite.upload_image = lambda path: uploads.append(path) or "logo-1"
+
+    webhook_server.regenerate_image_for_record("rec1234567890")
+    setattr(airtable.record, field, value)
+    assert webhook_server.regenerate_image_for_record("rec1234567890")["success"] is True
+    assert len(uploads) == 2
+    assert not webhook_server._regenerated
 
 
 def test_regenerate_recovers_event_id_from_url(monkeypatch, tmp_path):

@@ -1,0 +1,14 @@
+[Unit]
+Description=Read new event rows and hand them to the Eventbrite service
+After=network-online.target eventbrite-automation.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# User/paths are rewritten by deploy/setup.sh, as for eventbrite-automation.service.
+User=jamditis
+Group=jamditis
+WorkingDirectory=/home/jamditis/eventbrite-automation
+Environment="PATH=/home/jamditis/eventbrite-automation/venv/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=/home/jamditis/eventbrite-automation/venv/bin/python poll_rows.py
+TimeoutStartSec=240

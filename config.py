@@ -170,6 +170,7 @@ GEMINI_TIMEOUT_MS = 180_000
 # "secret" field in the JSON body. Off by default because the deployed
 # Airtable automation script does not send a secret yet — enable only after
 # updating the script (see docs/operations/webhook-runbook.md).
+WEBHOOK_SECRET = _pass("claude/eventbrite/webhook-secret") or os.getenv("WEBHOOK_SECRET", "")
 WEBHOOK_REQUIRE_AUTH = os.getenv("WEBHOOK_REQUIRE_AUTH", "").lower() in ("1", "true", "yes")
 
 # Image prompt template for generating the main visual element
