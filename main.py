@@ -15,9 +15,8 @@ import logging
 import sys
 
 from airtable_client import AirtableClient, EventRecord
-from config import validate_config
+from config import DEFAULT_BANNER, validate_config
 from eventbrite_client import EventbriteClient
-from image_generator import ImageGenerator
 
 logger = logging.getLogger("eventbrite.main")
 
@@ -26,7 +25,6 @@ def process_event(
     event: EventRecord,
     airtable: AirtableClient,
     eventbrite: EventbriteClient,
-    image_gen: ImageGenerator,
     dry_run: bool = False,
 ) -> bool:
     """
@@ -36,7 +34,6 @@ def process_event(
         event: EventRecord to process
         airtable: AirtableClient instance
         eventbrite: EventbriteClient instance
-        image_gen: ImageGenerator instance
         dry_run: If True, don't actually create anything
 
     Returns:
@@ -59,33 +56,15 @@ def process_event(
         print("[DRY RUN] Would process this event")
         return True
 
-    image_path = None
     try:
-        # Step 1: Generate featured image
-        print("\nStep 1: Generating featured image...")
-        generated = image_gen.generate_event_image(event)
-        image_path = generated.path
-        if generated.used_fallback:
-            print(f"    [!] AI generation failed ({generated.error}); using default CCM banner")
+        print("\nStep 1: Uploading the default banner to Eventbrite...")
+        logo_id = eventbrite.upload_image(DEFAULT_BANNER)
 
-        # Step 2: Upload image to Eventbrite
-        print("\nStep 2: Uploading image to Eventbrite...")
-        logo_id = eventbrite.upload_image(image_path)
-
-        # Step 3: Create draft event
-        print("\nStep 3: Creating draft event...")
+        print("\nStep 2: Creating draft event...")
         eb_event = eventbrite.create_draft_event(event, logo_id=logo_id)
 
-        # Step 4: Update Airtable record (store the event ID too, so image
-        # regeneration works later without URL-scraping)
-        print("\nStep 4: Updating Airtable record...")
+        print("\nStep 3: Updating Airtable record...")
         airtable.mark_as_processed(event.record_id, eb_event.url, eb_event.event_id)
-        if generated.used_fallback:
-            airtable.update_log(
-                event.record_id,
-                f"AI image generation failed ({generated.error}); used default CCM banner. "
-                "Set status to 'Regenerate image' to retry.",
-            )
         for warning in eb_event.warnings:
             print(f"    [!] {warning}")
             airtable.update_log(event.record_id, f"Warning: {warning}")
@@ -104,10 +83,6 @@ def process_event(
         except Exception:
             logger.exception("Could not write failure to Airtable log for %s", event.record_id)
         return False
-    finally:
-        # Always clean up the temp image, including on failure
-        if image_path is not None and image_path.exists():
-            image_path.unlink()
 
 
 def test_connections() -> bool:
@@ -133,17 +108,6 @@ def test_connections() -> bool:
         eventbrite = EventbriteClient()
         org_id = eventbrite.organization_id
         print(f"   OK - Organization ID: {org_id}")
-        results.append(True)
-    except Exception as e:
-        print(f"   FAILED - {e}")
-        results.append(False)
-
-    # Test Gemini (image generation)
-    print("\n3. Testing Gemini connection...")
-    try:
-        ImageGenerator()
-        # Just verify client initializes
-        print("   OK - Gemini client initialized")
         results.append(True)
     except Exception as e:
         print(f"   FAILED - {e}")
@@ -200,7 +164,6 @@ def main():
     # Initialize clients
     airtable = AirtableClient()
     eventbrite = EventbriteClient()
-    image_gen = ImageGenerator()
 
     # Get records to process
     if args.record_id:
@@ -225,7 +188,7 @@ def main():
     fail_count = 0
 
     for record in records:
-        if process_event(record, airtable, eventbrite, image_gen, args.dry_run):
+        if process_event(record, airtable, eventbrite, args.dry_run):
             success_count += 1
         else:
             fail_count += 1

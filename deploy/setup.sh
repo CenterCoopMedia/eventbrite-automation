@@ -52,7 +52,6 @@ if [ ! -f ".env" ]; then
     echo "    AIRTABLE_PAT=your_airtable_pat"
     echo "    AIRTABLE_BASE_ID=your_base_id"
     echo "    AIRTABLE_TABLE_ID=your_table_id"
-    echo "    GEMINI_API_KEY=your_gemini_key"
     echo "    EVENTBRITE_PRIVATE_TOKEN=your_eventbrite_token"
     echo "    WEBHOOK_SECRET=your_optional_secret"
     echo ""

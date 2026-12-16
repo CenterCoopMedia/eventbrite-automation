@@ -21,7 +21,7 @@ When a bug is reported, don't immediately attempt to fix it. Instead:
 
 This repo hosts two independent subsystems that share the Eventbrite + Airtable plumbing:
 
-1. **Webhook draft creator** (original) — turns Airtable form submissions into Eventbrite draft listings with AI-generated banners. Runs as `eventbrite-automation.service`, reads `.env`. Documented in the rest of this file.
+1. **Webhook draft creator** (original) — turns Airtable form submissions into Eventbrite draft listings. Runs as `eventbrite-automation.service`, reads `.env`. Documented in the rest of this file.
 2. **Attendee digest** (added 2026-05) — a daily cron that emails event speakers a briefing of who has registered. Runs as `digest-cron.timer`, reads `.env.digest`, lives in the `digest/` package. See the section directly below.
 
 ---
@@ -53,8 +53,7 @@ A once-daily cron that sends each opted-in event's speakers a registration brief
 |-----------|--------|---------|
 | Webhook endpoint | ✅ | `https://eventbrite.amditis.tech/webhook/airtable` |
 | Async processing | ✅ | Returns 202 immediately, processes in background thread |
-| Gemini AI images | ✅ | Generates custom banners via `gemini-3-pro-image-preview` |
-| Fallback image | ✅ | CCM default banner at `templates/default-banner.png` |
+| Banner | ✅ | CCM default banner at `templates/default-banner.png` |
 | Eventbrite organizer | ✅ | Center for Cooperative Media (ID: 5988913981) |
 | Markdown → HTML | ✅ | Converts `**bold**`, `*italic*`, `[links](url)`, bullet lists |
 | Airtable automation | ✅ | Script-based trigger on Status = "Todo" |
@@ -97,15 +96,15 @@ POST to eventbrite.amditis.tech/webhook/airtable
 Pi: Returns 202 Accepted immediately (<200ms)
         ↓
 Background thread spawned:
-  → Gemini generates banner image
-  → Upload image to Eventbrite
+  → Upload the default banner to Eventbrite
   → Create draft event with description
   → Update Airtable status → "Eventbrite draft created"
+  → Send one Telegram notice with the draft link
 ```
 
 ### Why async?
 
-Airtable scripts have a ~30 second timeout. The full pipeline (Gemini image generation + Eventbrite uploads) takes 30-45 seconds. The webhook responds immediately with `202 Accepted` and processes in a background thread to avoid timeout errors.
+Airtable scripts have a ~30 second timeout. The webhook responds immediately with `202 Accepted` and processes in a background thread to avoid timeout errors.
 
 ## Key files
 
@@ -116,8 +115,9 @@ Airtable scripts have a ~30 second timeout. The full pipeline (Gemini image gene
 | `config.py` | Configuration constants, field mappings, organizer ID |
 | `airtable_client.py` | Fetches records, filters by status, marks as processed |
 | `eventbrite_client.py` | Uploads images, creates drafts, markdown→HTML conversion |
-| `image_generator.py` | Generates banners via Gemini AI, fallback to CCM default |
-| `templates/default-banner.png` | CCM fallback banner image (2160x1080) |
+| `poll_rows.py` | Timer job: sends new event rows to the service |
+| `telegram_notice.py` | Short Telegram notices |
+| `templates/default-banner.png` | Banner of every new draft (2160x1080) |
 | `deploy/` | Deployment files for Raspberry Pi |
 
 ## Service management
@@ -149,16 +149,6 @@ curl https://eventbrite.amditis.tech/webhook/status/recXXX
 curl -X POST https://eventbrite.amditis.tech/webhook/airtable \
   -H "Content-Type: application/json" \
   -d '{"action": "process_all"}'
-
-# Regenerate image for existing event (async)
-curl -X POST https://eventbrite.amditis.tech/webhook/regenerate-image \
-  -H "Content-Type: application/json" \
-  -d '{"record_id": "recXXX"}'
-
-# Regenerate image (sync - waits for completion)
-curl -X POST https://eventbrite.amditis.tech/webhook/regenerate-image \
-  -H "Content-Type: application/json" \
-  -d '{"record_id": "recXXX", "sync": true}'
 ```
 
 ## Airtable automation setup
@@ -195,30 +185,11 @@ output.set('status', 'sent');
 | Free or paid? | Pricing |
 | Status | Processing status |
 
-### Image customization fields (optional)
-| Field name | Purpose | Example values |
-|-----------|---------|----------------|
-| Art style | Style guidance for Gemini | "minimalist", "watercolor", "bold geometric", "retro poster" |
-| Image prompt | Additional prompt guidance | "Include imagery of newspapers and digital screens" |
-| Primary color | Main color for the design | "#FF5733", "navy blue", "forest green" |
-| Secondary color | Accent color | "#38E6CF", "gold", "coral" |
-
-**Form helper text for these fields:**
-
-- **Art style**: Describe the visual style for the event banner image. Leave blank for the default modern/editorial style. Examples: "minimalist", "watercolor", "bold geometric", "retro poster", "illustrated editorial", "abstract shapes", "hand-drawn sketch".
-
-- **Image prompt**: Additional guidance for the AI image generator. Use this to suggest specific imagery, themes, or visual elements that relate to your event. Example: "Include imagery of community newspapers and local landmarks" or "Use visual metaphors related to investigative journalism".
-
-- **Primary color**: Main color for the event banner. Use a hex code (like #2E86AB) or a color name (like "navy blue", "forest green", "coral"). Leave blank to use the default CCM color palette.
-
-- **Secondary color**: Accent color for the event banner. Use a hex code or color name. This color will be used for highlights and secondary elements. Leave blank to use the default palette.
-
 ### Eventbrite tracking fields (auto-populated)
 | Field name | Purpose |
 |-----------|---------|
 | Eventbrite event ID | For updating existing events |
 | Eventbrite URL | Link to the created event |
-| Generated images | Attachment field - archives all generated/regenerated images |
 
 ---
 
@@ -246,34 +217,6 @@ Triggers processing for a record. Returns immediately by default.
 **Options:**
 - `"sync": true` - Wait for completion (for testing)
 - `"action": "process_all"` - Process all unprocessed records (always sync)
-
-### POST /webhook/regenerate-image
-
-Regenerate the image for an existing Eventbrite event without creating a new listing.
-
-**Requirements:** The record must already have an `Eventbrite event ID` stored (from initial processing).
-
-**Request:**
-```json
-{"record_id": "recXXX"}
-```
-
-**Response (202 Accepted):**
-```json
-{
-  "status": "accepted",
-  "message": "Image regeneration started in background",
-  "record_id": "recXXX",
-  "check_status": "/webhook/status/recXXX"
-}
-```
-
-**Sync mode (for testing):**
-```json
-{"record_id": "recXXX", "sync": true}
-```
-
-This uses the current values of `Art style`, `Image prompt`, `Primary color`, and `Secondary color` fields from Airtable to generate a new image.
 
 ### GET /webhook/status/{record_id}
 
@@ -305,9 +248,9 @@ since status is in-memory).
 
 ### Reliability guardrails (2026-07)
 
-- Every outbound HTTP call (Eventbrite, Airtable, Gemini, S3) has a timeout; Eventbrite GETs retry on 429/5xx with backoff. POSTs are never blindly retried (a timed-out create may have succeeded — retrying would duplicate the draft).
+- Every outbound HTTP call (Eventbrite, Airtable, S3) has a timeout; Eventbrite GETs retry on 429/5xx with backoff. POSTs are never blindly retried (a timed-out create may have succeeded — retrying would duplicate the draft).
 - Per-record in-flight locking rejects concurrent webhook fires for the same record; a record that already has an `Eventbrite event ID` is repaired, never re-created.
-- Failures set Status to "Needs review" + a `Logs` entry; Gemini fallback-banner substitutions are also logged to the record.
+- Failures set Status to "Needs review" + a `Logs` entry, and send one Telegram notice.
 - Background work runs on a bounded 4-thread pool; the status map is capped at 200 entries.
 - Optional webhook auth: set `WEBHOOK_REQUIRE_AUTH=true` + a secret to require `X-Webhook-Secret` header or `{"secret": ...}` body field (update the Airtable script first — see `docs/operations/webhook-runbook.md`).
 - Tests: `python -m pytest tests/` covers both subsystems (222 tests as of 2026-07-24); CI lints the whole repo with ruff.
@@ -342,12 +285,9 @@ Airtable stores all datetimes in UTC. The system converts to Eastern time (Ameri
 
 If times appear wrong in the overview description, check that `_to_eastern()` is being called before formatting.
 
-### Gemini image generation
+### Banner
 
-- Model: `gemini-3-pro-image-preview`
-- Generates complete 2048x1024 banners with title + subtitle
-- Falls back to `templates/default-banner.png` if Gemini fails
-- API key should be base64 encoded when sharing to avoid Google's automated revocation
+Every draft gets `templates/default-banner.png`. The service makes no pictures. For a custom banner, staff ask Pattern in Slack.
 
 ### Eventbrite image upload
 
@@ -362,21 +302,19 @@ All credentials in `.env` file (not committed):
 - `AIRTABLE_PAT` - Airtable personal access token
 - `AIRTABLE_BASE_ID` - appKaCDow7qGjhcOm
 - `AIRTABLE_TABLE_ID` - tbliKx6zccSxC2qA4
-- `GEMINI_API_KEY` - Google Gemini API key
 - `EVENTBRITE_PRIVATE_TOKEN` - Eventbrite private token
 
 ## Status field values
 
+- **Blank:** the form leaves Status blank. The timer sends a blank row to the service when it is complete and needs a draft (see `docs/operations/webhook-runbook.md`).
 - **Unprocessed:** blank, "Todo", "In progress", "Needs review"
 - **After processing:** "Eventbrite draft created"
 - **On failure:** "Needs review" (`ERROR_STATUS` in config.py) — the pipeline sets this and writes the reason to the `Logs` field, so failures are visible in the Status column. Because "Needs review" is still an unprocessed status, fixing the issue and re-triggering (or `process_all`) retries the record.
-- **Regenerate image:** Set to "Regenerate image" to trigger a new AI image generation. Status automatically resets to "Eventbrite draft created" when complete.
+- **Regenerate image:** the service makes no pictures. It sets "Needs review" and writes "Ask Pattern in Slack for a custom banner" to `Logs`.
 
 ## Common issues
 
 **Airtable REQUEST_TIMEOUT:** Fixed as of 2026-01-29. The webhook now returns `202 Accepted` immediately and processes in a background thread. If you see this error, ensure you're running the latest `webhook_server.py`.
-
-**Gemini 401 UNAUTHENTICATED:** API key was revoked (Google scans for exposed keys). Generate new key and base64 encode before sharing.
 
 **Eventbrite past date error:** "Start and end dates must be in the future" - test records have old dates.
 

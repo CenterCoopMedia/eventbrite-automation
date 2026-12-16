@@ -3,10 +3,8 @@
 
 # Core dependencies (shared by webhook + digest cron)
 pyairtable>=3.3
-google-genai>=1.0
 requests>=2.32
 python-dotenv>=1.0
-Pillow>=10.0
 
 # Webhook server (for Raspberry Pi deployment)
 flask>=3.0

@@ -1,7 +1,7 @@
 # Webhook draft creator — operations runbook
 
 The webhook draft creator turns Airtable form submissions into Eventbrite
-draft listings with AI-generated banners. This runbook covers where to look
+draft listings. This runbook covers where to look
 when something goes wrong and how to fix the common failure modes.
 
 Companion: [digest-runbook.md](digest-runbook.md) covers the attendee digest
@@ -20,7 +20,7 @@ subsystem, which shares this repo but is otherwise independent.
   `webhook-error.log`, rotated by `/etc/logrotate.d/eventbrite-automation`
   (weekly, or at 20MB). All log lines carry timestamps, levels, and logger
   names (`eventbrite.webhook`, `eventbrite.client`, `eventbrite.airtable`,
-  `eventbrite.images`).
+  `eventbrite.telegram`).
 - **Deploy:** `git pull` in the checkout, then
   `sudo systemctl restart eventbrite-automation`.
 
@@ -28,7 +28,16 @@ subsystem, which shares this repo but is otherwise independent.
 
 `event-rows.timer` runs `poll_rows.py` every 5 minutes. It asks Airtable for the
 IDs of the rows with Status "Todo" or "Regenerate image" and posts each one to
-the service on the same machine. A row can also arrive from the Airtable
+the service on the same machine. It also posts each row without a Status, because
+the form leaves Status blank. Such a row must meet all of these conditions:
+
+- The row was created after `FORM_ROWS_SINCE` in `poll_rows.py`.
+- Title, brief description, full description, start and end are filled.
+- The start is in the future.
+- It has no Eventbrite event ID and no Eventbrite URL.
+- Its "Eventbrite" field does not say "No Eventbrite listing".
+
+A row can also arrive from the Airtable
 automation: the service claims each record once and skips a record that is done,
 so both can run together.
 
@@ -40,21 +49,26 @@ so both can run together.
 - Logs: `journalctl -u event-rows.service`
 - After 6 failed runs in a row, one Telegram notice goes out, and one more when
   the runs work again.
-- A row with "Needs review" is not read. Set it to "Todo" to try again, or to
-  "Regenerate image" if it already has an event.
+- A row with "Needs review" is not read. Set it to "Todo" to try again.
+- "Regenerate image" makes no picture. The row gets "Needs review" and the note
+  "Ask Pattern in Slack for a custom banner". When the banner is done, set the row
+  back to "Eventbrite draft created".
+- Each new draft sends one Telegram notice with its title and link. Each failed
+  draft sends one notice.
 
 ## How failures surface
 
-The system is built so failures are visible in three places, in order of
+The system is built so failures are visible in four places, in order of
 how staff usually notice them:
 
 1. **Airtable Status column** — a failed record's Status is set to
    **"Needs review"** (`ERROR_STATUS` in `config.py`). Staff scanning the
    base see the failure without reading any server logs.
-2. **Airtable "Logs" field** — every failure, fallback-banner substitution,
+2. **Airtable "Logs" field** — every failure
    and partial-success warning (missing ticket class, venue, or Overview)
    appends a timestamped entry to the record's Logs field.
-3. **Server logs** — full stack traces in
+3. **Telegram** — one notice for each failed draft.
+4. **Server logs** — full stack traces in
    `/var/log/eventbrite-automation/webhook-error.log`.
 
 A record whose Status is "Needs review" is still in the unprocessed set, so
@@ -63,8 +77,8 @@ run `process_all`) retries it.
 
 ## Reliability behavior worth knowing
 
-- **Timeouts everywhere.** Every Eventbrite/Airtable/Gemini call is bounded
-  (`HTTP_TIMEOUT`/`UPLOAD_TIMEOUT`/`GEMINI_TIMEOUT_MS` in `config.py`). A
+- **Timeouts everywhere.** Every Eventbrite/Airtable call is bounded
+  (`HTTP_TIMEOUT`/`UPLOAD_TIMEOUT` in `config.py`). A
   hung upstream fails the record — visibly — instead of wedging a thread.
 - **Retries.** GETs to Eventbrite retry on 429/5xx with backoff. POSTs are
   deliberately NOT retried on status errors (a timed-out create might have
@@ -76,9 +90,6 @@ run `process_all`) retries it.
 - **Duplicate-fire guard.** Concurrent webhook fires for the same record are
   rejected (`already_processing`) — only one pipeline runs per record at a
   time.
-- **Fallback banner is flagged.** When Gemini fails, the default CCM banner
-  is used AND a note lands in the record's Logs field, so a generic banner
-  never ships silently. Set Status to "Regenerate image" to retry.
 - **Bounded worker pool.** Background processing runs on a 4-thread pool;
   a request flood queues instead of exhausting the Pi's memory.
 
@@ -121,11 +132,6 @@ curl -X POST https://eventbrite.amditis.tech/webhook/airtable \
 The pipeline failed. Read the record's Logs field for the reason, fix it
 (bad credentials, past event date, etc.), and set Status back to "Todo".
 
-### Gemini 401 UNAUTHENTICATED
-The API key was revoked (Google scans for exposed keys). Generate a new key,
-update pass / `.env`, restart the service. Affected records shipped with the
-default banner — set them to "Regenerate image".
-
 ### Eventbrite "Start and end dates must be in the future"
 The record's proposed date is in the past (common with test records). Fix
 the date in Airtable and re-trigger.
@@ -159,8 +165,7 @@ Do step 2 before step 3, or every automation request will be rejected.
 |----------|---------|
 | `GET /` | Health check; includes count of in-flight background jobs |
 | `POST /webhook/airtable` | Process a record (`{"record_id": ...}`, optional `"sync": true`) or all (`{"action": "process_all"}`) |
-| `POST /webhook/regenerate-image` | Regenerate the banner for an existing event |
-| `GET /webhook/status/<record_id>` | Background status: `processing` / `regenerating` / `completed` / `failed`; 404 + `unknown` if not tracked (e.g. after a restart) |
+| `GET /webhook/status/<record_id>` | Background status: `processing` / `completed` / `failed`; 404 + `unknown` if not tracked (e.g. after a restart) |
 | `POST /webhook/test` | Echo test |
 
 The status endpoint returns status + timestamps only (no result payload).

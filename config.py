@@ -13,9 +13,7 @@ load_dotenv()
 
 # Project paths
 PROJECT_ROOT = Path(__file__).parent
-TEMPLATES_DIR = PROJECT_ROOT / "templates"
-TEMP_DIR = PROJECT_ROOT / "temp"
-TEMP_DIR.mkdir(exist_ok=True)
+DEFAULT_BANNER = PROJECT_ROOT / "templates" / "default-banner.png"
 
 
 def _pass(key: str) -> str | None:
@@ -35,10 +33,6 @@ AIRTABLE_PAT = _pass("claude/eventbrite/airtable-pat") or os.getenv("AIRTABLE_PA
 AIRTABLE_BASE_ID = os.getenv("AIRTABLE_BASE_ID")
 AIRTABLE_TABLE_ID = os.getenv("AIRTABLE_TABLE_ID")
 
-# Gemini configuration
-GEMINI_API_KEY = _pass("claude/eventbrite/gemini-api-key") or os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = "gemini-3-pro-image-preview"
-
 # Eventbrite configuration
 EVENTBRITE_PRIVATE_TOKEN = _pass("claude/eventbrite/eventbrite-token") or os.getenv("EVENTBRITE_PRIVATE_TOKEN")
 EVENTBRITE_API_BASE = "https://www.eventbriteapi.com/v3"
@@ -52,46 +46,6 @@ EVENTBRITE_ORGANIZATION_ID = "66857244479"
 # CCM brand settings
 CCM_BRAND = {
     "name": "Center for Cooperative Media",
-    "domain": "centerforcooperativemedia.org",
-    "logo_color": "https://centerforcooperativemedia.org/wp-content/uploads/2025/07/ccm-logo-iso-2025.png",
-    "logo_white": "https://centerforcooperativemedia.org/wp-content/uploads/2025/07/ccm-logo-iso-white-2025.png",
-    "accent_color": "#38E6CF",  # Teal accent
-    "fallback_bg": "#F5F7F8",   # Light gray fallback
-}
-
-# Image generation settings (Eventbrite 2:1 format)
-IMAGE_SETTINGS = {
-    "width": 2048,
-    "height": 1024,
-    "aspect_ratio": "2:1",
-    "safe_margins": {"top": 64, "right": 64, "bottom": 64, "left": 64},
-}
-
-# Template layout settings
-TEMPLATE_LAYOUT = {
-    "logo": {
-        "x": 106,
-        "y": 96,
-        "width": 220,
-        "height": 220,
-    },
-    "title": {
-        "x": 120,
-        "y": 500,
-        "width": 1040,
-        "height": 420,
-        "font_size": 120,
-        "line_height": 110,
-        "max_lines": 3,
-    },
-    "main_visual": {
-        "x": 1010,
-        "y": 110,
-        "width": 940,
-        "height": 820,
-    },
-    "left_zone_ratio": 0.52,
-    "right_zone_ratio": 0.48,
 }
 
 # Default event settings
@@ -125,16 +79,11 @@ AIRTABLE_FIELDS = {
     "status": "Status",
     "visibility": "Visibility",
     "requester": "Who is requesting the event?",
-    # Image generation customization fields
-    "art_style": "Art style",  # e.g., "minimalist", "watercolor", "bold geometric"
-    "image_prompt": "Image prompt",  # Additional prompt guidance for Gemini
-    "primary_color": "Primary color",  # Hex code or color name
-    "secondary_color": "Secondary color",  # Hex code or color name
     # Eventbrite tracking
     "eventbrite_event_id": "Eventbrite event ID",  # For updating existing events
     "eventbrite_url": "Eventbrite URL",  # URL of the created event
-    # Image archive
-    "generated_images": "Generated images",  # Attachment field for image archive
+    # "No Eventbrite listing" means that the event needs no draft
+    "listing": "Eventbrite",
     # Automation logging
     "automation_log": "Logs",  # Long text field for error messages and status updates
 }
@@ -145,7 +94,8 @@ UNPROCESSED_STATUSES = ["", "Todo", "In progress", "Needs review"]
 # Status value to set after Eventbrite draft is created
 PROCESSED_STATUS = "Eventbrite draft created"
 
-# Status value that triggers image regeneration
+# Old request for a new AI banner. The service makes no pictures: such a row goes
+# to ERROR_STATUS with a note for staff.
 REGENERATE_STATUS = "Regenerate image"
 
 # Status value set when processing fails, so failures are visible in the
@@ -160,10 +110,6 @@ ERROR_STATUS = os.getenv("ERROR_STATUS", "Needs review")
 HTTP_TIMEOUT = (10, 60)
 # S3 image upload moves ~1-2 MB from a Raspberry Pi; give the read side longer.
 UPLOAD_TIMEOUT = (10, 180)
-# Gemini image generation regularly takes 30-60s; bound it so a stalled call
-# fails over to the default banner instead of hanging forever. Milliseconds,
-# per google-genai HttpOptions.
-GEMINI_TIMEOUT_MS = 180_000
 
 # Opt-in webhook authentication. When true AND a webhook secret is configured,
 # POST endpoints require the secret via the X-Webhook-Secret header or a
@@ -173,37 +119,6 @@ GEMINI_TIMEOUT_MS = 180_000
 WEBHOOK_SECRET = _pass("claude/eventbrite/webhook-secret") or os.getenv("WEBHOOK_SECRET", "")
 WEBHOOK_REQUIRE_AUTH = os.getenv("WEBHOOK_REQUIRE_AUTH", "").lower() in ("1", "true", "yes")
 
-# Image prompt template for generating the main visual element
-VISUAL_PROMPT_TEMPLATE = """Create a clean, modern illustration or graphic for an event about: "{title}"
-
-Theme context: {brief_description}
-Event type: {event_type}
-
-Style requirements:
-- Clean, modern, confident aesthetic
-- Low visual density with strong use of negative space
-- Near-flat design with subtle shadows only if needed
-- Professional and polished
-- Abstract or symbolic representation of the topic
-- NO text, words, letters, or numbers in the image
-- NO human faces or photorealistic elements
-- Use shapes, icons, or abstract representations
-
-Color guidance:
-- Use a cohesive color palette (2-4 colors max)
-- Colors should evoke themes of journalism, media, collaboration, community
-- Consider teal (#38E6CF) as an accent color
-- Background should be clean - solid color or subtle gradient
-
-The image should work as a standalone visual element on the right side of an event banner, with text appearing separately on the left.
-"""
-
-# Fallback image settings (solid branded background)
-FALLBACK_IMAGE = {
-    "background_color": "#000000",
-    "accent_stripe_color": "#CA3553",
-}
-
 
 def validate_config():
     """Validate that all required configuration is present."""
@@ -211,7 +126,6 @@ def validate_config():
         ("AIRTABLE_PAT", AIRTABLE_PAT),
         ("AIRTABLE_BASE_ID", AIRTABLE_BASE_ID),
         ("AIRTABLE_TABLE_ID", AIRTABLE_TABLE_ID),
-        ("GEMINI_API_KEY", GEMINI_API_KEY),
         ("EVENTBRITE_PRIVATE_TOKEN", EVENTBRITE_PRIVATE_TOKEN),
     ]
 

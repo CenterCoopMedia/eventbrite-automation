@@ -1,9 +1,9 @@
 """Read new event rows on a timer and hand them to the webhook service.
 
 Run by deploy/event-rows.timer. Each run asks Airtable for the rows whose Status
-asks for work and posts each record ID to the service on this machine. The
-service does the work in its one process, so its duplicate guards also cover a
-row that arrives from somewhere else at the same time.
+asks for work and for new form rows without a Status. It posts each record ID to
+the service on this machine. The service does the work in its one process, so its
+duplicate guards also cover a row that arrives from somewhere else at the same time.
 
 Usage:
     python poll_rows.py             # One run
@@ -12,30 +12,34 @@ Usage:
 import argparse
 import logging
 import os
-import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
 
 from airtable_client import AirtableClient
 from config import REGENERATE_STATUS, WEBHOOK_SECRET
+from telegram_notice import send_notice
 
 logger = logging.getLogger("eventbrite.poll")
 
 # "Needs review" is not here: a failed row gets that status, and the timer would
 # repeat it forever. Staff set "Todo" to try again.
 POLLED_STATUSES = ("Todo", REGENERATE_STATUS)
+# The form leaves Status blank. Rows from before the timer started stay with staff.
+FORM_ROWS_SINCE = datetime(2026, 12, 16, 2, 21, tzinfo=UTC)
 SERVICE_URL = "http://127.0.0.1:5000/webhook/airtable"
 FAILURES_FILE = Path.home() / ".local" / "state" / "event-rows-failures"
 NOTICE_AFTER = 6  # failed runs in a row; 30 minutes with the 5 minute timer
-JAWN_OPS = str(Path.home() / ".local" / "bin" / "jawn-ops")
 
 
 def send_rows(dry_run: bool) -> None:
     headers = {"X-Webhook-Secret": WEBHOOK_SECRET} if WEBHOOK_SECRET else {}
     skip = set(os.getenv("EVENT_ROWS_SKIP", "").replace(",", " ").split())
-    for record_id in AirtableClient().get_record_ids_by_status(POLLED_STATUSES):
+    airtable = AirtableClient()
+    for record_id in [*airtable.get_record_ids_by_status(POLLED_STATUSES),
+                      *airtable.get_new_form_row_ids(FORM_ROWS_SINCE)]:
         if record_id in skip:
             continue
         if dry_run:
@@ -44,20 +48,6 @@ def send_rows(dry_run: bool) -> None:
         response = requests.post(SERVICE_URL, json={"record_id": record_id}, headers=headers, timeout=30)
         response.raise_for_status()
         logger.info("Sent %s: %s", record_id, response.json().get("status"))
-
-
-def _notify(text: str) -> bool:
-    try:
-        result = subprocess.run(
-            [JAWN_OPS, "telegram", "notify", "--topic", "alerts", "--message", text],
-            stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        logger.error("Telegram notice not sent: %s", type(e).__name__)
-        return False
-    if result.returncode != 0:
-        logger.error("Telegram notice not sent: jawn-ops exit %d", result.returncode)
-    return result.returncode == 0
 
 
 def _failures() -> int:
@@ -73,12 +63,12 @@ def record_result(error: Exception | None) -> None:
     Telegram did not take is tried again on the next run."""
     failures = _failures()
     if error is None:
-        if failures >= NOTICE_AFTER and not _notify("Eventbrite drafts: new event rows are read again."):
+        if failures >= NOTICE_AFTER and not send_notice("Eventbrite drafts: new event rows are read again."):
             return
         FAILURES_FILE.unlink(missing_ok=True)
         return
     failures += 1
-    if failures == NOTICE_AFTER and not _notify(
+    if failures == NOTICE_AFTER and not send_notice(
         f"Eventbrite drafts: new event rows were not read for {failures} runs in a row "
         f"({type(error).__name__}). Staff requests wait. Details: journalctl -u event-rows"
     ):
