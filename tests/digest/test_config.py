@@ -2,15 +2,13 @@ import pytest
 
 from digest.config import ConfigError, load_config
 
-# All env vars in config.REQUIRED, plus the optional production CRM key.
+# All env vars in config.REQUIRED, plus the optional dashboard address.
 # Centralized here so adding a required var is a one-line change in both the
 # source tuple and this fixture, not a scavenger hunt across success-path tests.
+# The credentials come from the pass_get fixture.
 _REQUIRED_ENV = {
-    "EVENTBRITE_PRIVATE_TOKEN": "tok123",
     "AIRTABLE_BASE_ID": "appABC",
-    "DASHBOARD_API_KEY": "dash123",
     "JAWN_OPS_DASHBOARD_URL": "http://dash.test:8081",
-    "SMTP_PASSWORD": "smtp123",
     "SMTP_USER": "sender@ccm.example",
     "SMTP_FROM_EMAIL": "digest@ccm.example",
 }
@@ -33,29 +31,38 @@ def test_load_config_reads_env(env):
     assert cfg.smtp_from_email == "digest@ccm.example"
 
 
-def test_airtable_token_comes_from_pass_and_not_from_the_environment(env):
+def test_credentials_come_from_pass_and_not_from_the_environment(env):
     _set_required(env)
-    env.setenv("AIRTABLE_PAT", "stale-copy")
-    assert load_config().airtable_pat == "pat123"
+    for name in ("AIRTABLE_PAT", "EVENTBRITE_PRIVATE_TOKEN", "SMTP_PASSWORD", "DASHBOARD_API_KEY"):
+        env.setenv(name, "stale-copy")
+    cfg = load_config()
+    assert cfg.airtable_pat == "pat123"
+    assert cfg.eventbrite_token == "tok123"
+    assert cfg.smtp_password == "smtp123"
+    assert cfg.dashboard_api_key == "dash123"
 
 
 @pytest.mark.parametrize("body", ["echo 'gpg: decryption failed' >&2; exit 2", "exit 0"])
-def test_unreadable_airtable_token_names_the_pass_entry(env, pass_get, body):
+@pytest.mark.parametrize("entry", [
+    "claude/eventbrite/airtable-pat",
+    "claude/eventbrite/eventbrite-token",
+    "claude/services/gmail-app-password",
+])
+def test_unreadable_credential_names_the_pass_entry(env, pass_get, entry, body):
     _set_required(env)
-    env.setenv("AIRTABLE_PAT", "stale-copy")
-    pass_get(body)
-    with pytest.raises(ConfigError, match="claude/eventbrite/airtable-pat"):
+    pass_get(f'if [ "$1" = {entry} ]; then {body}; fi\necho value')
+    with pytest.raises(ConfigError, match=entry):
         load_config()
 
 
-@pytest.mark.parametrize("dashboard_key", [None, "", "   "])
-def test_load_config_allows_missing_dashboard_key(env, dashboard_key):
+def test_unreadable_dashboard_key_disables_only_crm(env, pass_get, caplog):
     _set_required(env)
-    if dashboard_key is None:
-        env.delenv("DASHBOARD_API_KEY")
-    else:
-        env.setenv("DASHBOARD_API_KEY", dashboard_key)
-    assert load_config().dashboard_api_key == ""
+    pass_get('if [ "$1" = claude/tokens/dashboard-api ]; then exit 2; fi\necho value')
+    with caplog.at_level("ERROR", logger="digest.config"):
+        cfg = load_config()
+    assert cfg.dashboard_api_key == ""
+    assert cfg.smtp_password == "value"
+    assert "claude/tokens/dashboard-api" in caplog.text
 
 
 def test_load_config_builds_api_base_from_the_one_setting(env):
@@ -65,18 +72,16 @@ def test_load_config_builds_api_base_from_the_one_setting(env):
     assert load_config().dashboard_api_base == "http://dash.test:8081/api"
 
 
-def test_missing_dashboard_url_names_it_and_disables_only_crm(env, caplog):
-    """An install without the setting (for example an old .env.digest with
-    DASHBOARD_API_BASE) keeps sending form-only briefings and logs an error
-    naming JAWN_OPS_DASHBOARD_URL. There is no built-in address."""
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_crm_is_off_without_a_dashboard_url(env, value):
+    """There is no built-in address, so the install sends form-only briefings."""
     _set_required(env)
     env.delenv("JAWN_OPS_DASHBOARD_URL")
-    env.setenv("DASHBOARD_API_BASE", "http://old.test:8081/api")
-    with caplog.at_level("ERROR", logger="digest.config"):
-        cfg = load_config()
+    if value is not None:
+        env.setenv("JAWN_OPS_DASHBOARD_URL", value)
+    cfg = load_config()
     assert cfg.dashboard_api_key == ""
     assert cfg.dashboard_api_base == ""
-    assert "JAWN_OPS_DASHBOARD_URL is required" in caplog.text
 
 
 def test_dashboard_api_base_raises_naming_the_setting(env):
@@ -108,18 +113,9 @@ def test_a_dashboard_url_that_is_not_an_origin_disables_crm(env, caplog, value):
     assert "JAWN_OPS_DASHBOARD_URL must be" in caplog.text
 
 
-def test_load_config_without_crm_key_does_not_need_dashboard_url(env):
-    _set_required(env)
-    env.delenv("DASHBOARD_API_KEY")
-    env.delenv("JAWN_OPS_DASHBOARD_URL")
-    cfg = load_config()
-    assert cfg.dashboard_api_key == ""
-    assert cfg.dashboard_api_base == ""
-
-
 def test_load_config_raises_on_missing_required(env):
-    env.delenv("EVENTBRITE_PRIVATE_TOKEN", raising=False)
-    with pytest.raises(ConfigError, match="EVENTBRITE_PRIVATE_TOKEN"):
+    env.delenv("AIRTABLE_BASE_ID", raising=False)
+    with pytest.raises(ConfigError, match="AIRTABLE_BASE_ID"):
         load_config()
 
 

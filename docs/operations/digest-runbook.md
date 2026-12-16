@@ -97,6 +97,7 @@ journalctl -u digest-cron.service -f   # tail live
 
 - One `KEY=value` per line; no shell continuations.
 - **No inline comments.** `KEY=value # note` makes the comment part of the value. Comments must be on their own line, starting with `#`.
+- Put no credential in this file. The digest reads them from pass at run time (see "Token rotation" below).
 - Trailing whitespace is preserved as part of the value. Strip it.
 - Quoted values: single quotes pass content through literally; double quotes interpret `\n`, `\"`, `\$`. Don't quote unless the value contains a literal `#` (which would otherwise be parsed wrong by some readers — use `KEY='value#with#hash'`).
 - File mode should be `600` so credentials aren't world-readable: `chmod 600 .env.digest`.
@@ -109,18 +110,15 @@ journalctl -u digest-cron.service -f   # confirm next tick
 ```
 
 `JAWN_OPS_DASHBOARD_URL` names the dashboard origin, for example
-`http://houseofjawn.blowfish-coho.ts.net:8081` (no `/api`). It is required when
-`DASHBOARD_API_KEY` is set. When it is missing or is not a bare origin, each
-tick logs `CRM enrichment disabled: JAWN_OPS_DASHBOARD_URL ...` and sends
-form-only briefings until it is set. There is no built-in address.
-
-`DASHBOARD_API_KEY` is optional so non-production installs can run without the
-CRM. A blank value logs one warning when the cron creates its CRM client, skips
-all CRM HTTP requests, and still includes each attendee's registration form Q&A
-in the briefing. The houseofjawn production service is expected to keep the key
-configured so briefings include available CRM context. To restore enrichment,
-set the existing key in `.env.digest`, restart the timer, and confirm that the
-disabled warning is absent on the next tick.
+`http://houseofjawn.blowfish-coho.ts.net:8081` (no `/api`). It turns CRM lookups
+on, and the key comes from pass. It is optional so non-production installs can
+run without the CRM; the houseofjawn production service is expected to set it.
+There is no built-in address. When it is blank, the cron logs one
+`CRM enrichment disabled` warning. When it is not a bare origin, or the key
+cannot be read from pass, the cron also logs an error with the reason. In each
+case it makes no CRM request and still includes each attendee's registration
+form Q&A in the briefing. After a fix, confirm that the warning is absent on the
+next tick.
 
 ## Common failures + fixes
 
@@ -133,9 +131,9 @@ sudo systemctl cat digest-cron.service | grep EnvironmentFile
 test -s /home/jamditis/projects/eventbrite-automation/.env.digest && echo "ok" || echo "FILE EMPTY OR MISSING"
 ```
 
-### `ConfigError: could not read pass entry claude/eventbrite/airtable-pat`
+### `ConfigError: could not read pass entry ...`
 
-The service user cannot read the Airtable token. The message ends with the reason from `pass`. Check it without printing the token:
+The service user cannot read the named credential. The message ends with the reason from `pass`. Check it without printing the value, for example:
 
 ```bash
 ~/.claude/pass-get claude/eventbrite/airtable-pat >/dev/null && echo "ok"
@@ -156,7 +154,11 @@ curl -I "$origin/api/contacts/"  # 401 expected (auth required)
 
 ### `EB API 401 Unauthorized`
 
-Eventbrite token rotated or revoked. Re-fetch from `pass`, update `.env.digest`, restart timer. (See "Editing .env.digest" above for syntax rules.)
+Eventbrite token rotated or revoked. Put the current token in its pass entry (see "Token rotation" below). The next tick reads it.
+
+### Telegram notice: `digest-cron failed ..., and the alert email was not sent`
+
+Two things failed: the cron, and the email that reports it. `journalctl -u digest-failure-alert.service` has the email error. For `SMTPAuthenticationError`, the password in pass does not match `SMTP_USER`, and the digests cannot send either.
 
 ### `EventbritePaginationError: ... has_more_items=true with no continuation token`
 
@@ -226,12 +228,14 @@ If a digest goes out wrong (hallucinated profiles, wrong recipients, broken form
 
 ## Token rotation
 
-| Credential | Where stored | How to rotate |
+The digest reads each credential from pass at run time. Update the pass entry; no file edit or restart is needed. The entry names are set in `digest/credentials.py`.
+
+| Credential | Pass entry | How to rotate |
 | --- | --- | --- |
-| Eventbrite token | `pass show claude/api/eventbrite/eventbrite-token` | Generate new token in EB account, update pass, redeploy `.env.digest`, restart timer |
-| Airtable PAT | `claude/eventbrite/airtable-pat` in pass, read at run time | Generate new PAT with access to the `EventDigests` base and update the pass entry. No file edit or restart is needed |
-| Dashboard API key | `pass show claude/tokens/dashboard-api` | Rotate via dashboard admin, update pass + `.env.digest`, restart timer |
-| SMTP app password | `pass show gmail-app-password` | Generate new app password in Google account, update pass + `.env.digest`, restart timer |
+| Eventbrite token | `claude/eventbrite/eventbrite-token` | Generate new token in EB account and update pass |
+| Airtable PAT | `claude/eventbrite/airtable-pat` | Generate new PAT with access to the `EventDigests` base and update pass |
+| Dashboard API key | `claude/tokens/dashboard-api` | Rotate via dashboard admin and update pass |
+| SMTP app password | `claude/services/gmail-app-password` | Generate new app password in the Google account named in `SMTP_USER` and update pass |
 
 ## What's NOT implemented (MVP scope)
 
@@ -239,5 +243,5 @@ These are explicitly out of scope for the first live-test phase. Track in follow
 
 - ~~EB API retry/backoff on 5xx or 429~~ — wired as of 2026-07: Eventbrite reads retry 3x with backoff (`digest/eventbrite_client.py:_build_session`). A failure that survives the retries still logs into `Last error`, skips that event for the tick, and now also emails staff via the OnFailure alert; the next daily tick retries it (~24h later).
 - SMTP retry — failures log and surface (and email staff via the OnFailure alert); the next daily tick retries (~24h later). Connections are bounded by a 60s timeout so a hung SMTP session can't starve the rest of the tick. The post-send Airtable state write retries 3x with backoff (`digest/cron.py:_retry_state_write`) because losing it is what causes a duplicate send.
-- ~~Alerts on catastrophic cron failure~~ — wired as of 2026-07: any tick that exits non-zero fires `digest-failure-alert.service` (systemd `OnFailure=`), which emails the standing staff list with the recent journal tail (`digest/alert_failure.py`; recipients from `ALERT_RECIPIENTS` or `BCC_ALWAYS`). Telegram creds in config remain unused.
+- ~~Alerts on catastrophic cron failure~~ — wired as of 2026-07: any tick that exits non-zero fires `digest-failure-alert.service` (systemd `OnFailure=`), which emails the standing staff list with the recent journal tail (`digest/alert_failure.py`; recipients from `ALERT_RECIPIENTS` or `BCC_ALWAYS`). If that email cannot be sent, the same unit sends a short notice with `jawn-ops telegram notify` and ends as failed.
 - Auto-refreshing `Event start (ET)` from Eventbrite each tick — staff must update manually if the EB event reschedules.

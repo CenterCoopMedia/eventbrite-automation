@@ -38,6 +38,29 @@ def pass_get(monkeypatch, tmp_path):
         script.write_text(f"#!/bin/sh\n{body}\n")
         script.chmod(0o700)
 
-    set_body('[ "$1" = claude/eventbrite/airtable-pat ] && echo pat123')
-    monkeypatch.setattr("digest.config.PASS_GET", str(script))
+    set_body("""case "$1" in
+claude/eventbrite/airtable-pat) echo pat123 ;;
+claude/eventbrite/eventbrite-token) echo tok123 ;;
+claude/services/gmail-app-password) echo smtp123 ;;
+claude/tokens/dashboard-api) echo dash123 ;;
+*) exit 1 ;;
+esac""")
+    monkeypatch.setattr("digest.credentials.PASS_GET", str(script))
     return set_body
+
+
+@pytest.fixture(autouse=True)
+def telegram_notices(monkeypatch, tmp_path):
+    """Replace jawn-ops with a script that records its arguments and Telegram
+    variables, so no test sends a message. Returns a function that reads them."""
+    log = tmp_path / "jawn-ops.log"
+    script = tmp_path / "jawn-ops"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"exec >> '{log}'\n"
+        'for arg in "$@"; do echo "$arg"; done\n'
+        'echo "telegram variables: [$TELEGRAM_BOT_TOKEN$TELEGRAM_CHAT_ID]"\n'
+    )
+    script.chmod(0o700)
+    monkeypatch.setattr("digest.alert_failure.JAWN_OPS", str(script))
+    return lambda: log.read_text() if log.exists() else ""

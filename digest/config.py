@@ -12,22 +12,26 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
+from digest.credentials import (
+    AIRTABLE_PAT_ENTRY,
+    DASHBOARD_API_KEY_ENTRY,
+    EVENTBRITE_TOKEN_ENTRY,
+    SMTP_PASSWORD_ENTRY,
+    ConfigError,
+    read_pass_entry,
+)
+
 # config.py lives in digest/; the digest env file sits at the repo root.
 load_dotenv(Path(__file__).resolve().parent.parent / ".env.digest")
 
 
 logger = logging.getLogger(__name__)
-
-
-class ConfigError(RuntimeError):
-    pass
 
 
 # The fleet API origin (scheme://host:port, no /api). One setting names the
@@ -89,19 +93,11 @@ class Config:
     gemini_bin: str
     codex_bin: str
     codex_model: str
-    telegram_bot_token: str
-    telegram_chat_id: str
 
 
-# The shared Airtable token is replaced from time to time. The digest reads it at
-# run time, so there is no second copy that a replacement can miss.
-PASS_GET = str(Path.home() / ".claude" / "pass-get")
-AIRTABLE_PAT_ENTRY = "claude/eventbrite/airtable-pat"
-
+# Settings only. Credentials come from pass at run time (digest/credentials.py).
 REQUIRED = (
-    "EVENTBRITE_PRIVATE_TOKEN",
     "AIRTABLE_BASE_ID",
-    "SMTP_PASSWORD",
     # SMTP_USER is the auth identity; SMTP_FROM_EMAIL is the From header and
     # the List-Unsubscribe mailto target. Both must be real — a placeholder
     # would fail SMTP login or send unsubscribe replies into a void. Required
@@ -109,25 +105,6 @@ REQUIRED = (
     "SMTP_USER",
     "SMTP_FROM_EMAIL",
 )
-
-
-def _read_airtable_pat() -> str:
-    try:
-        result = subprocess.run(
-            [PASS_GET, AIRTABLE_PAT_ENTRY],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise ConfigError(
-            f"could not read pass entry {AIRTABLE_PAT_ENTRY}: {type(e).__name__}"
-        ) from e
-    lines = result.stdout.splitlines()
-    if result.returncode != 0 or not lines or not lines[0].strip():
-        raise ConfigError(
-            f"could not read pass entry {AIRTABLE_PAT_ENTRY}: "
-            f"pass-get exit {result.returncode}, {result.stderr.strip()[-200:] or 'no value'}"
-        )
-    return lines[0].strip()
 
 
 def load_config() -> Config:
@@ -154,25 +131,23 @@ def load_config() -> Config:
     except ValueError as e:
         raise ConfigError(f"SMTP_PORT must be an integer; got {smtp_port_raw!r}") from e
 
-    dashboard_api_key = os.environ.get("DASHBOARD_API_KEY", "")
-    if not dashboard_api_key.strip():
-        dashboard_api_key = ""
-    # The origin is needed only when CRM lookups run; a blank key disables them.
-    # A missing or invalid origin is an error that names the setting, but it
-    # disables only CRM enrichment: briefings still go out form-only, the same
-    # policy crm_lookup applies to an unreachable dashboard. There is no
-    # built-in address to fall back to.
+    # JAWN_OPS_DASHBOARD_URL turns CRM lookups on; without it they are off. An
+    # invalid origin or an unreadable key is an error in the log, but it disables
+    # only CRM enrichment: briefings still go out form-only, the same policy
+    # crm_lookup applies to an unreachable dashboard. There is no built-in
+    # address to fall back to.
     api_base = ""
-    if dashboard_api_key:
+    dashboard_api_key = ""
+    if os.environ.get(DASHBOARD_URL_SETTING, "").strip():
         try:
             api_base = dashboard_api_base()
+            dashboard_api_key = read_pass_entry(DASHBOARD_API_KEY_ENTRY)
         except ConfigError as e:
             logger.error("CRM enrichment disabled: %s", e)
-            dashboard_api_key = ""
 
     return Config(
-        eventbrite_token=os.environ["EVENTBRITE_PRIVATE_TOKEN"],
-        airtable_pat=_read_airtable_pat(),
+        eventbrite_token=read_pass_entry(EVENTBRITE_TOKEN_ENTRY),
+        airtable_pat=read_pass_entry(AIRTABLE_PAT_ENTRY),
         airtable_base_id=os.environ["AIRTABLE_BASE_ID"],
         airtable_table_name=os.environ.get("AIRTABLE_TABLE_NAME", "Events"),
         dashboard_api_base=api_base,
@@ -180,7 +155,7 @@ def load_config() -> Config:
         smtp_host=os.environ.get("SMTP_HOST", "smtp.gmail.com"),
         smtp_port=smtp_port,
         smtp_user=os.environ["SMTP_USER"],
-        smtp_password=os.environ["SMTP_PASSWORD"],
+        smtp_password=read_pass_entry(SMTP_PASSWORD_ENTRY),
         smtp_from_name=os.environ.get(
             "SMTP_FROM_NAME", "Center for Cooperative Media"
         ),
@@ -192,7 +167,4 @@ def load_config() -> Config:
         cc_always=cc_always,
         gemini_bin=os.environ.get("GEMINI_BIN", "gemini"),
         codex_bin=os.environ.get("CODEX_BIN", "codex"),
-        codex_model=os.environ.get("CODEX_MODEL", "gpt-5.4-low"),
-        telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", ""),
-        telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID", ""),
-    )
+        codex_model=os.environ.get("CODEX_MODEL", "gpt-5.4-low"),    )
