@@ -378,6 +378,15 @@ def test_late_request_does_not_clear_a_failed_regeneration(monkeypatch, tmp_path
     assert airtable.marked == [] and airtable.status_updates == []
 
 
+def test_unlinked_draft_is_repaired_from_the_error_status(monkeypatch, tmp_path):
+    airtable = FakeAirtable(record=_record(status=ERROR_STATUS))
+    _wire_pipeline(monkeypatch, airtable, tmp_path)
+    webhook_server._created_events["rec1234567890"] = ("999", "https://eventbrite.com/e/999")
+
+    assert webhook_server.process_record("rec1234567890")["success"] is True
+    assert airtable.marked == [("rec1234567890", "https://eventbrite.com/e/999", "999")]
+
+
 # --- Regeneration guardrails ------------------------------------------------
 
 def test_regenerate_without_event_id_fails_with_log(monkeypatch, tmp_path):

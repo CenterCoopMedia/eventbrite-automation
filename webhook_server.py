@@ -200,9 +200,10 @@ def _process_record_locked(record_id: str) -> dict:
         known_url = event.eventbrite_url
         if not known_event_id and record_id in _created_events:
             known_event_id, known_url = _created_events[record_id]
-        # A row with an event and ERROR_STATUS is a failed regeneration that waits
-        # for staff. A late request must not mark it as done.
-        if known_event_id and event.status == ERROR_STATUS:
+        # A row with a stored event ID and ERROR_STATUS is a failed regeneration that
+        # waits for staff. A late request must not mark it as done. An ID that only
+        # _created_events has is a draft that still needs the repair below.
+        if event.eventbrite_event_id and event.status == ERROR_STATUS:
             logger.warning("Record %s needs review and has an event; skipping", record_id)
             return {"success": False, "error": "needs_review", "record_id": record_id}
         if known_event_id:
