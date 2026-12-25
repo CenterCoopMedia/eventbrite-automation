@@ -38,8 +38,7 @@ def send_rows(dry_run: bool) -> None:
     headers = {"X-Webhook-Secret": WEBHOOK_SECRET} if WEBHOOK_SECRET else {}
     skip = set(os.getenv("EVENT_ROWS_SKIP", "").replace(",", " ").split())
     airtable = AirtableClient()
-    for record_id in [*airtable.get_record_ids_by_status(POLLED_STATUSES),
-                      *airtable.get_new_form_row_ids(FORM_ROWS_SINCE)]:
+    for record_id in airtable.get_row_ids_to_send(POLLED_STATUSES, FORM_ROWS_SINCE):
         if record_id in skip:
             continue
         if dry_run:

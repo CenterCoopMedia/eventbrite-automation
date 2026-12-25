@@ -104,35 +104,34 @@ class AirtableClient:
         self.api = Api(AIRTABLE_PAT, timeout=(10, 60))
         self.table = self.api.table(AIRTABLE_BASE_ID, AIRTABLE_TABLE_ID)
 
-    def get_record_ids_by_status(self, statuses: tuple[str, ...]) -> list[str]:
-        """IDs of the rows with one of these statuses. Raises when Airtable fails."""
-        field = AIRTABLE_FIELDS["status"]
-        formula = f"OR({', '.join(f'{{{field}}} = {status!r}' for status in statuses)})"
-        return [r["id"] for r in self.table.all(formula=formula, fields=[field])]
+    def get_row_ids_to_send(self, statuses: tuple[str, ...], created_after: datetime) -> list[str]:
+        """IDs of the rows with one of these statuses, then of the new form rows, from one read.
 
-    def get_new_form_row_ids(self, created_after: datetime) -> list[str]:
-        """IDs of complete rows without a Status that still need a draft.
-
-        The form leaves Status blank. Raises when Airtable fails or a field name
-        changed, so that new rows are never ignored without a sign."""
+        The form leaves Status blank. A row without a Status counts when it is complete,
+        was made after `created_after` and still needs a draft. Raises when Airtable fails
+        or a field name changed, so that new rows are never ignored without a sign."""
         f = AIRTABLE_FIELDS
+        status = f["status"]
         required = [f[k] for k in ("title", "brief_description", "full_description",
                                    "start_datetime", "end_datetime")]
         existing = [f["eventbrite_event_id"], f["eventbrite_url"]]
-        rows = self.table.all(formula=f"{{{f['status']}}} = BLANK()",
-                              fields=[*required, *existing, f["listing"]])
+        asked = ", ".join(f"{{{status}}} = {value!r}" for value in statuses)
+        rows = self.table.all(formula=f"OR({asked}, {{{status}}} = BLANK())",
+                              fields=[status, *required, *existing, f["listing"]])
 
         def when(text: str) -> datetime:
             return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
-        return [
+        form_rows = [
             row["id"] for row in rows
-            if when(row["createdTime"]) > created_after
+            if not row["fields"].get(status)
+            and when(row["createdTime"]) > created_after
             and all(row["fields"].get(name) for name in required)
             and not any(row["fields"].get(name) for name in existing)
             and row["fields"].get(f["listing"]) != NO_LISTING
             and when(row["fields"][f["start_datetime"]]) > datetime.now(UTC)
         ]
+        return [row["id"] for row in rows if row["fields"].get(status) in statuses] + form_rows
 
     def get_record_by_id(self, record_id: str) -> EventRecord | None:
         """Fetch a specific record by ID."""
