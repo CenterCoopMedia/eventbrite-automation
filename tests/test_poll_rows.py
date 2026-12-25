@@ -14,17 +14,14 @@ from config import AIRTABLE_FIELDS
 def run(monkeypatch, tmp_path):
     """Replace Airtable, the service and Telegram. Returns what each one got."""
     got = SimpleNamespace(statuses=None, posted=[], notices=[], rows=["recA", "recB"],
-                          form_rows=[], airtable_error=None, telegram_ok=True)
+                          airtable_error=None, telegram_ok=True)
 
     class FakeAirtable:
-        def get_record_ids_by_status(self, statuses):
+        def get_row_ids_to_send(self, statuses, created_after):
             got.statuses = statuses
             if got.airtable_error:
                 raise got.airtable_error
             return got.rows
-
-        def get_new_form_row_ids(self, created_after):
-            return got.form_rows
 
     def post(url, json, headers, timeout):
         got.posted.append((url, json))
@@ -59,12 +56,6 @@ def test_rows_go_to_the_service_on_this_machine(run):
         ("http://127.0.0.1:5000/webhook/airtable", {"record_id": "recB"}),
     ]
     assert run.headers == {"X-Webhook-Secret": "test-secret"}
-
-
-def test_new_form_rows_are_sent_too(run):
-    run.form_rows = ["recC"]
-    run.start()
-    assert [body["record_id"] for _, body in run.posted] == ["recA", "recB", "recC"]
 
 
 def test_a_failed_row_is_not_polled_again(run):
@@ -116,28 +107,6 @@ def test_short_failure_gives_no_notice(run):
     assert not poll_rows.FAILURES_FILE.exists()
 
 
-def test_status_query_reads_ids_only_and_never_falls_back_to_all_rows():
-    """A failed filter must stop the run: all rows would go to the service."""
-    calls = []
-
-    class Table:
-        def all(self, **kwargs):
-            calls.append(kwargs)
-            if len(calls) > 1:
-                raise RuntimeError("bad formula")
-            return [{"id": "recA", "fields": {}}]
-
-    airtable = AirtableClient.__new__(AirtableClient)
-    airtable.table = Table()
-    assert airtable.get_record_ids_by_status(("Todo", "Regenerate image")) == ["recA"]
-    assert calls[0] == {
-        "formula": "OR({Status} = 'Todo', {Status} = 'Regenerate image')", "fields": ["Status"],
-    }
-    with pytest.raises(RuntimeError):
-        airtable.get_record_ids_by_status(("Todo",))
-    assert len(calls) == 2
-
-
 F = AIRTABLE_FIELDS
 COMPLETE = {F["title"]: "Title", F["brief_description"]: "Brief", F["full_description"]: "Full",
             F["start_datetime"]: "2999-01-08T14:30:00.000Z", F["end_datetime"]: "2999-01-08T15:30:00.000Z"}
@@ -163,10 +132,33 @@ def test_only_complete_new_form_rows_get_a_draft(created, changes, sent):
 
     airtable = AirtableClient.__new__(AirtableClient)
     airtable.table = Table()
-    assert airtable.get_new_form_row_ids(poll_rows.FORM_ROWS_SINCE) == (["recA"] if sent else [])
-    assert asked["formula"] == "{Status} = BLANK()"
+    assert airtable.get_row_ids_to_send(poll_rows.POLLED_STATUSES, poll_rows.FORM_ROWS_SINCE) == (["recA"] if sent else [])
+    assert asked["formula"] == "OR({Status} = 'Todo', {Status} = 'Regenerate image', {Status} = BLANK())"
     # Airtable refuses an unknown name in `fields`, so a renamed field fails the run.
     assert {*COMPLETE, F["listing"]} < set(asked["fields"])
+
+
+def test_one_read_finds_status_rows_and_form_rows_and_never_falls_back_to_all_rows():
+    """A failed filter must stop the run: all rows would go to the service."""
+    new = "2026-12-20T10:00:00.000Z"
+    replies = [[
+        {"id": "recForm", "createdTime": new, "fields": COMPLETE},
+        {"id": "recTodo", "createdTime": "2026-11-03T20:07:38.000Z", "fields": {F["status"]: "Todo"}},
+        {"id": "recOther", "createdTime": new, "fields": {**COMPLETE, F["status"]: "Needs review"}},
+    ]]
+
+    class Table:
+        def all(self, **kwargs):
+            if not replies:
+                raise RuntimeError("bad formula")
+            return replies.pop()
+
+    airtable = AirtableClient.__new__(AirtableClient)
+    airtable.table = Table()
+    ask = (poll_rows.POLLED_STATUSES, poll_rows.FORM_ROWS_SINCE)
+    assert airtable.get_row_ids_to_send(*ask) == ["recTodo", "recForm"]
+    with pytest.raises(RuntimeError):
+        airtable.get_row_ids_to_send(*ask)
 
 
 def test_notice_text_is_escaped(monkeypatch):
