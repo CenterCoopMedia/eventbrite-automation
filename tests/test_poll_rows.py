@@ -135,7 +135,7 @@ def test_only_complete_new_form_rows_get_a_draft(created, changes, sent):
     assert airtable.get_row_ids_to_send(poll_rows.POLLED_STATUSES, poll_rows.FORM_ROWS_SINCE) == (["recA"] if sent else [])
     assert asked["formula"] == "OR({Status} = 'Todo', {Status} = 'Regenerate image', {Status} = BLANK())"
     # Airtable refuses an unknown name in `fields`, so a renamed field fails the run.
-    assert {*COMPLETE, F["listing"]} < set(asked["fields"])
+    assert {*COMPLETE, F["status"], F["listing"]} < set(asked["fields"])
 
 
 def test_one_read_finds_status_rows_and_form_rows_and_never_falls_back_to_all_rows():
